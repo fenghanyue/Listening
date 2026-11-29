@@ -83,7 +83,7 @@ const wavA = Array.from(makeWavBytes(30, { title: '第一讲 声学基础', arti
 const wavB = Array.from(makeWavBytes(30, { title: '第二讲 空间混响', artist: '音频课', album: '声音笔记' }));
 const lrcA = '[00:00.50]欢迎来到声学第一讲\n[00:12.00]今天聊共振频率';
 
-await L(`
+await L(`return (async () => {
   const fA = new File([new Uint8Array(arg.wavA)], 'ep01.wav', { type: 'audio/wav', lastModified: 1000 });
   const fLrc = new File([arg.lrcA], 'ep01.lrc', { type: 'text/plain', lastModified: 1000 });
   await logic.importLocalBlobFiles([fA, fLrc], { notifyCopy: false });
@@ -91,7 +91,7 @@ await L(`
   const fB = new File([new Uint8Array(arg.wavB)], 'ep02.wav', { type: 'audio/wav', lastModified: 2000 });
   await logic.importLocalBlobFiles([fB], { notifyCopy: false });
   logic.selectPlaylist('__local');
-`, { wavA, wavB, lrcA });
+})();`, { wavA, wavB, lrcA });
 await page.waitForTimeout(150);
 
 const listInfo = await L(`
@@ -208,7 +208,7 @@ check('local tracks stay playable and searchable offline',
   offlineCheck.playable && offlineCheck.hits.includes('第一讲 声学基础'), offlineCheck);
 
 // 6. 桌面文件句柄权限态：权限回到 prompt 时显示重新授权横幅，点击重新授权后清除横幅
-const permFlow = await L(`
+const permFlow = await L(`return (async () => {
   const LA = window.ListeningLocalAudio;
   const origCheck = LA.store.checkAnyPermissionNeeded;
   const origReq = LA.store.requestAllPermissions;
@@ -225,17 +225,99 @@ const permFlow = await L(`
     LA.store.checkAnyPermissionNeeded = origCheck;
     LA.store.requestAllPermissions = origReq;
   }
-`);
+})();`);
 check('handle permission prompt triggers reauth state and reauthorizeLocal clears it',
   permFlow.beforeReauth && !permFlow.afterReauth, permFlow);
 
-// 7. 删除单条 & 清空本地库：清空本地库后不碰在线缓存 listening-audio-cache
-await L(`await logic.removeLocalTrack(arg);`, listInfo[1].id);
-const afterRemoveOne = await L(`return logic.state.localTrackIds.length;`);
+// 7. Codex 回归：重开页面未加载 audio 时从列表点同一条本地音频，保留已有书签并从该位置续播
 await L(`
-  window.confirm = () => true;
-  await logic.clearLocalLibrary();
+  const a = logic._audio;
+  a.currentTime = 14;
+  logic.saveCurrentLocalProgress(14);
+  logic.persist();
 `);
+await page.reload({ waitUntil: 'load' });
+await page.waitForSelector('.dc-topbar');
+await page.waitForFunction(() => {
+  const el = document.querySelector('.dc-app-shell');
+  const k = Object.keys(el).find(x => x.startsWith('__reactFiber$'));
+  let f = el[k];
+  while (f && !(f.stateNode && f.stateNode.logic)) f = f.return;
+  return (f.stateNode.logic.state.localTrackIds || []).length === 2;
+}, { timeout: 5000 });
+const L2 = logicDriver(page);
+const reloadedCurId = await L2(`return logic.state.currentId;`);
+await L2(`logic.playTrackAt(arg);`, reloadedCurId);
+await page.waitForFunction(() => {
+  const a = document.getElementById('player-audio');
+  return a && !a.paused && a.currentTime >= 13.5;
+}, { timeout: 10000 });
+const resumedAfterReloadClick = await page.evaluate(() => document.getElementById('player-audio').currentTime);
+check('clicking persisted local track from list after reload preserves bookmark instead of overwriting with 0',
+  resumedAfterReloadClick >= 13.5 && resumedAfterReloadClick < 25, resumedAfterReloadClick);
+
+// 8. Codex 回归：本地音频播放排除出推荐收听采样
+const telemetryCheck = await L2(`
+  const recCalls = [];
+  const eng = logic._recommendationEngine;
+  const origRec = eng && eng.recordListening;
+  if (eng) eng.recordListening = (track, secs, opts) => { recCalls.push({ source: track && track.source, secs, opts }); };
+  try {
+    logic.observeListening(logic._audio);
+    logic.flushListening({ play: true });
+    logic.finishListening({ skip: true });
+    return { recCalls, session: logic._listenSession };
+  } finally {
+    if (eng && origRec) eng.recordListening = origRec;
+  }
+`);
+check('local audio playback never records into recommendation listening history',
+  telemetryCheck.recCalls.length === 0 && telemetryCheck.session === null, telemetryCheck);
+
+// 9. Codex 回归：正在播音频时切到丢失/未授权的本地文件，旧音源立刻停播并卸载
+const reloadedTracks = await L2(`return logic.playlistContext('__local').tracks.map(t => ({ id: t.id, songid: t.songid }));`);
+const otherTrack = reloadedTracks.find(t => t.id !== reloadedCurId) || reloadedTracks[0];
+const failedSwitch = await L2(`return (async () => {
+  const LA = window.ListeningLocalAudio;
+  const origGet = LA.store.getTrackFile;
+  LA.store.getTrackFile = async () => ({ status: 'missing' });
+  try {
+    logic.playTrackAt(arg);
+    await new Promise(r => setTimeout(r, 80));
+    const a = logic._audio;
+    return { paused: a.paused, hasSrc: !!a.getAttribute('src'), playing: logic.state.playing, loading: logic.state.loadingTrackId };
+  } finally {
+    LA.store.getTrackFile = origGet;
+  }
+})();`, otherTrack.id);
+check('switching to an unreadable local file immediately stops and unloads the previous audio source',
+  failedSwitch.paused && !failedSwitch.hasSrc && !failedSwitch.playing && failedSwitch.loading === null, failedSwitch);
+
+// 10. Codex 回归：删除单条 + 清空本地库作废在途 getTrackFile，且不碰在线缓存 listening-audio-cache
+await L2(`return logic.removeLocalTrack(arg);`, otherTrack.id);
+const afterRemoveOne = await L2(`return logic.state.localTrackIds.length;`);
+const inflightClear = await L2(`return (async () => {
+  const LA = window.ListeningLocalAudio;
+  const origGet = LA.store.getTrackFile;
+  const remainingId = logic.state.localTrackIds[0];
+  let resolveFile;
+  LA.store.getTrackFile = () => new Promise(r => { resolveFile = r; });
+  try {
+    logic.playTrackAt(remainingId);
+    await new Promise(r => setTimeout(r, 20));
+    window.confirm = () => true;
+    await logic.clearLocalLibrary();
+    resolveFile({ status: 'ok', file: new File([new Uint8Array(arg)], 'late.wav', { type: 'audio/wav' }) });
+    await new Promise(r => setTimeout(r, 120));
+    const a = logic._audio;
+    return { paused: a.paused, hasSrc: !!a.getAttribute('src'), currentId: logic.state.currentId };
+  } finally {
+    LA.store.getTrackFile = origGet;
+  }
+})();`, wavA);
+check('clearing local library invalidates in-flight getTrackFile so removed audio never starts playing',
+  inflightClear.paused && !inflightClear.hasSrc && inflightClear.currentId === null, inflightClear);
+
 const afterClear = await page.evaluate(async () => {
   const db = await new Promise((resolve, reject) => {
     const req = indexedDB.open('listening-audio-cache', 1);

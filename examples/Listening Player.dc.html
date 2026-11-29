@@ -3622,6 +3622,7 @@ class Component extends DCLogic {
       // 通知、降低后台执行优先级，导致后台连续自动切歌失败。真正的暂停（用户点暂停按钮，或系统通知栏
       // 点暂停）此时 a.ended 一定是 false，不受影响。
       if (a.ended) return;
+      if (this.state.loadingTrackId != null && (!a.src || a.src === window.location.href)) return;
       this.flushListening();
       this.saveCurrentLocalProgress();
       this.setState({ playing: false });
@@ -4070,6 +4071,9 @@ class Component extends DCLogic {
     const track = s.queue.find(t => t.id === s.currentId);
     if (!track || track.source !== 'local' || !track.songid) return;
     const a = this._audio;
+    if (explicitSec === undefined) {
+      if (!a || this._loadedTrackId !== track.id || !a.src || a.src === window.location.href) return;
+    }
     const sec = explicitSec !== undefined ? explicitSec : (a && isFinite(a.currentTime) ? a.currentTime : s.currentTime);
     const dur = (a && isFinite(a.duration) && a.duration > 0) ? a.duration : (track.duration || 0);
     const nextMap = LA.saveLocalProgress(track.songid, sec, dur);
@@ -4617,18 +4621,16 @@ class Component extends DCLogic {
     if (!LA || !confirm(tr('confirmClearLocal'))) return;
     const localIdSet = new Set(this.state.localTrackIds || []);
     const wasLocalCurrent = localIdSet.has(this.state.currentId);
+    if (wasLocalCurrent) this.unloadAudio();
     await LA.store.clearAll();
     const nextMap = LA.clearAllLocalProgress();
     const nextOrder = this.state.playOrder.filter(id => !localIdSet.has(id));
-    if (wasLocalCurrent && this._audio) {
-      this._audio.pause();
-      this._audio.removeAttribute('src');
-      this._audio.load();
-    }
+    const stillLocalCurrent = localIdSet.has(this.state.currentId);
+    if (stillLocalCurrent) this.unloadAudio();
     this.patch({
       playOrder: nextOrder,
       localResumeMap: nextMap,
-      ...(wasLocalCurrent ? { currentId: nextOrder[0] ?? null, currentTime: 0, playing: false, loadingTrackId: null, lyrics: [], lyricsTrackId: null } : {}),
+      ...(wasLocalCurrent || stillLocalCurrent ? { currentId: nextOrder[0] ?? null, currentTime: 0, playing: false, loadingTrackId: null, lyrics: [], lyricsTrackId: null, lyricsLoading: false, exportReady: false } : {}),
     });
     await this.loadLocalLibrary();
     this.persist();
@@ -5487,6 +5489,7 @@ class Component extends DCLogic {
   observeListening(audio) {
     const track=this.state.queue.find(t=>t.id===this.state.currentId);
     if(!track || !isFinite(audio.currentTime)) return;
+    if(track.source==='local') { this.finishListening(); return; }
     let session=this._listenSession;
     if(!session || session.id!==track.id) {
       this.finishListening();
@@ -5505,6 +5508,7 @@ class Component extends DCLogic {
   flushListening({play=false,skip=false}={}) {
     const session=this._listenSession;
     if(!session) return;
+    if(session.track && session.track.source==='local') { this._listenSession=null; return; }
     const seconds=session.seconds-session.flushed;
     if(seconds>0 || play || skip) this._recommendationEngine?.recordListening(session.track,seconds,{play:play&&!session.counted,skip});
     session.flushed=session.seconds;
@@ -5771,27 +5775,36 @@ class Component extends DCLogic {
     if (track.source === 'local') {
       if (track.lrc) this.parseAndSetLyrics(track.lrc, track.id);
       else this.markLyricsUnavailable(track.id);
-      const LA = window.ListeningLocalAudio;
-      if (!LA) { this.showToast(tr('localPlayFailed')); this.patch({ playing: false, loadingTrackId: null }); return; }
       this._audioErrorToken = myToken;
+      this._loadedTrackId = null;
       this.stopHLS();
       if (this._objectUrl) { URL.revokeObjectURL(this._objectUrl); this._objectUrl = null; }
+      if (a.src && a.src !== window.location.href) {
+        a.pause();
+        a.removeAttribute('src');
+        a.load();
+      }
+      const failLocal = (toastText, extraPatch) => {
+        clearTimeout(this._loadWatchdogTimer);
+        this._loadWatchdogTimer = null;
+        this._loadWatchdogTrackId = null;
+        this._loadedTrackId = null;
+        this._mediaBuffering = false;
+        mediaSessionBridge.setPlaybackState('paused');
+        this.syncMediaSessionPosition(true);
+        this.patch({ playing: false, loadingTrackId: null, ...(extraPatch || {}) });
+        this.showToast(toastText);
+      };
+      const LA = window.ListeningLocalAudio;
+      if (!LA) { failLocal(tr('localPlayFailed')); return; }
       LA.store.getTrackFile(track.songid, { requestPermission: true }).then(res => {
         if (myToken !== this._loadToken) return;
         if (res.status === 'permission-needed') {
-          clearTimeout(this._loadWatchdogTimer);
-          this._loadWatchdogTimer = null;
-          this._loadWatchdogTrackId = null;
-          this.patch({ localNeedsPermission: true, playing: false, loadingTrackId: null });
-          this.showToast(tr('localPermissionDenied'));
+          failLocal(tr('localPermissionDenied'), { localNeedsPermission: true });
           return;
         }
         if (res.status !== 'ok' || !res.file) {
-          clearTimeout(this._loadWatchdogTimer);
-          this._loadWatchdogTimer = null;
-          this._loadWatchdogTrackId = null;
-          this.patch({ playing: false, loadingTrackId: null });
-          this.showToast(tr('localFileMissing'));
+          failLocal(tr('localFileMissing'));
           return;
         }
         diagLog('音源', { 走: '本地音频' });
@@ -5799,17 +5812,19 @@ class Component extends DCLogic {
         this._mediaSourceToken = myToken;
         this._objectUrl = URL.createObjectURL(res.file);
         a.src = this._objectUrl;
-        const applySeek = () => {
-          if (myToken !== this._loadToken || resumeAt <= 0) return;
-          const dur = isFinite(a.duration) && a.duration > 0 ? a.duration : 0;
-          const target = dur > 0 ? Math.min(resumeAt, Math.max(0, dur - 1)) : resumeAt;
-          try { a.currentTime = target; } catch (e) {}
-        };
         if (resumeAt > 0) {
+          const applySeek = () => {
+            if (myToken !== this._loadToken) return;
+            const dur = isFinite(a.duration) && a.duration > 0 ? a.duration : 0;
+            const target = dur > 0 ? Math.min(resumeAt, Math.max(0, dur - 1)) : resumeAt;
+            try { a.currentTime = target; } catch (e) {}
+            if (a.readyState >= 1) this._loadedTrackId = track.id;
+          };
           a.addEventListener('loadedmetadata', applySeek, { once: true });
           applySeek();
         } else {
           a.currentTime = 0;
+          this._loadedTrackId = track.id;
         }
         this.applyUserVolume(this.state.volume);
         this.resumeAudioContext();
@@ -5817,8 +5832,7 @@ class Component extends DCLogic {
       }).catch(e => {
         if (myToken !== this._loadToken) return;
         console.error('local file read error:', e);
-        this.patch({ playing: false, loadingTrackId: null });
-        this.showToast(tr('localFileMissing'));
+        failLocal(tr('localFileMissing'));
       });
       return;
     }
@@ -5831,10 +5845,12 @@ class Component extends DCLogic {
       // _onError 是常驻监听器，不像这里其他回调能直接闭包捕获 myToken，靠这个字段告诉它
       // "当前 audio 元素装的是哪次尝试的链接"
       this._audioErrorToken = myToken;
+      this._loadedTrackId = null;
       this.stopHLS();
       if (this._objectUrl) { URL.revokeObjectURL(this._objectUrl); this._objectUrl = null; }
 
       const startPlayback = () => {
+        this._loadedTrackId = track.id;
         a.currentTime = resumeAt;
         this.applyUserVolume(this.state.volume);
         this.resumeAudioContext();
@@ -5987,7 +6003,7 @@ class Component extends DCLogic {
       a.pause();
       // 用户主动暂停：不管这首歌是不是还在加载中，都别再显示"加载中"的图标了——
       // 暂停态应该看起来就是暂停，不能停留在转圈上
-      if (s.loadingTrackId != null) this.patch({ loadingTrackId: null });
+      if (s.loadingTrackId != null) this.patch({ loadingTrackId: null, playing: false });
     } else {
       this.resumeAudioContext();
       // 如果是首次播放且还没有音频源，加载当前 track
@@ -6122,6 +6138,7 @@ class Component extends DCLogic {
   // 按 currentId 从头放——跟刚打开 App、还没放过歌的时候一样
   unloadAudio() {
     this._loadToken = (this._loadToken || 0) + 1;
+    this._loadedTrackId = null;
     clearTimeout(this._loadWatchdogTimer);
     this._loadWatchdogTimer = null;
     this._loadWatchdogTrackId = null;
