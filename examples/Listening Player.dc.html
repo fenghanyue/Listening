@@ -6030,10 +6030,16 @@ class Component extends DCLogic {
     if (!a) return;
     const s = this.state;
     if (s.playing) {
-      a.pause();
-      // 用户主动暂停：不管这首歌是不是还在加载中，都别再显示"加载中"的图标了——
-      // 暂停态应该看起来就是暂停，不能停留在转圈上
-      if (s.loadingTrackId != null) this.patch({ loadingTrackId: null, playing: false });
+      if (s.loadingTrackId != null && (!a.src || a.src === window.location.href)) {
+        // 音源尚未装入（例如异步读取本地文件期间点暂停）：作废在途加载，避免读完后自行开始播放
+        this.unloadAudio();
+        this.patch({ loadingTrackId: null, playing: false });
+      } else {
+        a.pause();
+        // 用户主动暂停：不管这首歌是不是还在加载中，都别再显示"加载中"的图标了——
+        // 暂停态应该看起来就是暂停，不能停留在转圈上
+        if (s.loadingTrackId != null) this.patch({ loadingTrackId: null, playing: false });
+      }
     } else {
       this.resumeAudioContext();
       // 如果是首次播放且还没有音频源，加载当前 track
@@ -6044,7 +6050,7 @@ class Component extends DCLogic {
         const resuming = s.queue.find(t => t.id === s.currentId);
         let track = resuming || s.queue.find(t => t.id === s.playOrder[0]);
         let resumeAt = resuming
-          ? (resuming.source === 'local' ? (this.getLocalResumeSeconds(resuming) || s.currentTime || 0) : (s.currentTime || 0))
+          ? (resuming.source === 'local' ? this.getLocalResumeSeconds(resuming) : (s.currentTime || 0))
           : (track && track.source === 'local' ? undefined : 0);
         // 离线打开 App 时上次那首可能没缓存：顺着播放队列往后找一首已缓存的从头放
         if (track && !this.isPlayable(track)) {

@@ -274,9 +274,50 @@ const telemetryCheck = await L2(`
 check('local audio playback never records into recommendation listening history',
   telemetryCheck.recCalls.length === 0 && telemetryCheck.session === null, telemetryCheck);
 
-// 9. Codex 回归：正在播音频时切到丢失/未授权的本地文件，旧音源立刻停播并卸载
+// 8b. Codex 三轮回归：距结尾 <=10s 暂停清零书签后，togglePlay 不回落到旧的 s.currentTime，直接从头播
+await L2(`
+  logic.saveCurrentLocalProgress(25);
+  logic.unloadAudio();
+  logic.patch({ currentTime: 25, playing: false });
+  logic.togglePlay();
+`);
+await page.waitForFunction(() => {
+  const a = document.getElementById('player-audio');
+  return a && !a.paused && a.readyState >= 1;
+}, { timeout: 10000 });
+const clearedToggleTime = await page.evaluate(() => document.getElementById('player-audio').currentTime);
+check('togglePlay respects cleared local bookmark (0) instead of falling back to stale s.currentTime',
+  clearedToggleTime < 3, clearedToggleTime);
+
+// 8c. Codex 三轮回归：getTrackFile 尚未返回时点暂停，读取完成后不会自行开始播放
 const reloadedTracks = await L2(`return logic.playlistContext('__local').tracks.map(t => ({ id: t.id, songid: t.songid }));`);
 const otherTrack = reloadedTracks.find(t => t.id !== reloadedCurId) || reloadedTracks[0];
+const pauseDuringLoad = await L2(`return (async () => {
+  const LA = window.ListeningLocalAudio;
+  const origGet = LA.store.getTrackFile;
+  let resolveFile;
+  LA.store.getTrackFile = () => new Promise(r => { resolveFile = r; });
+  try {
+    logic.playTrackAt(arg.id);
+    await new Promise(r => setTimeout(r, 20));
+    logic.togglePlay();
+    resolveFile({ status: 'ok', file: new File([new Uint8Array(arg.wav)], 'late-pause.wav', { type: 'audio/wav' }) });
+    await new Promise(r => setTimeout(r, 120));
+    const a = logic._audio;
+    return { paused: a.paused, hasSrc: !!a.getAttribute('src'), playing: logic.state.playing, loading: logic.state.loadingTrackId };
+  } finally {
+    LA.store.getTrackFile = origGet;
+  }
+})();`, { id: otherTrack.id, wav: wavA });
+check('pausing while local getTrackFile is pending cancels autoplay when the file finishes loading',
+  pauseDuringLoad.paused && !pauseDuringLoad.hasSrc && !pauseDuringLoad.playing && pauseDuringLoad.loading === null, pauseDuringLoad);
+
+// 9. Codex 回归：正在播音频时切到丢失/未授权的本地文件，旧音源立刻停播并卸载
+await L2(`logic.playTrackAt(arg);`, reloadedCurId);
+await page.waitForFunction(() => {
+  const a = document.getElementById('player-audio');
+  return a && !a.paused && a.readyState >= 1;
+}, { timeout: 10000 });
 const failedSwitch = await L2(`return (async () => {
   const LA = window.ListeningLocalAudio;
   const origGet = LA.store.getTrackFile;
