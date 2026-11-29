@@ -1,7 +1,9 @@
 package io.github.fenghanyue.listening;
 
+import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -10,12 +12,19 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
+import androidx.activity.result.ActivityResult;
 import androidx.core.content.ContextCompat;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * 页面用到的几件原生小事，现成插件里没有的都放这里：
@@ -23,6 +32,7 @@ import com.getcapacitor.annotation.CapacitorPlugin;
  * - 查询、打开"允许在后台运行"（电池优化）设置：国产系统锁屏后最爱杀后台
  * - 用系统浏览器打开链接（下载新版 APK）
  * - 桌面挂件（PlayerWidget）：页面报来要显示的东西，挂件上的键转给页面（事件 widgetCommand）
+ * - 本地音频 SAF 零复制播放桥（LocalAudioBridge）：系统文件/文件夹持久化选择、扫描、元数据解析与 Range 流注册
  */
 @CapacitorPlugin(name = "AppShell")
 public class AppShellPlugin extends Plugin {
@@ -31,9 +41,11 @@ public class AppShellPlugin extends Plugin {
     private static volatile AppShellPlugin active;
 
     private BroadcastReceiver noisyReceiver;
+    private ExecutorService ioExecutor;
 
     @Override
     public void load() {
+        ioExecutor = Executors.newSingleThreadExecutor();
         noisyReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
@@ -64,8 +76,13 @@ public class AppShellPlugin extends Plugin {
             }
             noisyReceiver = null;
         }
+        if (ioExecutor != null) {
+            ioExecutor.shutdownNow();
+            ioExecutor = null;
+        }
         if (active == this) {
             active = null;
+            LocalAudioBridge.clearStreams();
             // App 关了：挂件改回"按了打开 App"，播放键显示成播放
             PlayerWidget.renderAll(getContext());
         }
@@ -169,6 +186,283 @@ public class AppShellPlugin extends Plugin {
         } catch (ActivityNotFoundException e) {
             call.reject("没有能打开链接的应用");
         }
+    }
+
+    // ====================== 本地音频 SAF 零复制桥接 ======================
+
+    /** 打开系统 SAF 多选文件选择器，支持音频与同名 .lrc，自动持久化读权限并在后台线程解析标签与封面 */
+    @PluginMethod
+    public void pickLocalFiles(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+        try {
+            startActivityForResult(call, intent, "onLocalFilesPicked");
+        } catch (ActivityNotFoundException e) {
+            call.reject("没有可用的系统文件选择器");
+        }
+    }
+
+    @ActivityCallback
+    private void onLocalFilesPicked(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null) {
+            JSObject ret = new JSObject();
+            ret.put("canceled", true);
+            call.resolve(ret);
+            return;
+        }
+        Intent data = result.getData();
+        List<Uri> uris = new ArrayList<>();
+        ClipData clip = data.getClipData();
+        if (clip != null) {
+            for (int i = 0; i < clip.getItemCount(); i++) {
+                Uri u = clip.getItemAt(i).getUri();
+                if (u != null) uris.add(u);
+            }
+        } else if (data.getData() != null) {
+            uris.add(data.getData());
+        }
+        if (uris.isEmpty()) {
+            JSObject ret = new JSObject();
+            ret.put("canceled", true);
+            call.resolve(ret);
+            return;
+        }
+        Context ctx = getContext();
+        if (ctx == null) {
+            call.reject("上下文不可用");
+            return;
+        }
+        for (Uri u : uris) {
+            takePersistableReadPermission(u, data);
+        }
+        final Context appCtx = ctx.getApplicationContext();
+        runOnIo(call, () -> {
+            JSObject out = LocalAudioBridge.inspectPickedDocuments(appCtx, uris);
+            out.put("canceled", false);
+            call.resolve(out);
+        });
+    }
+
+    /** 打开系统 SAF 目录选择器，持久化目录读权限并后台递归扫描音频和同目录同名 .lrc */
+    @PluginMethod
+    public void pickLocalFolder(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+        intent.addFlags(
+            Intent.FLAG_GRANT_READ_URI_PERMISSION |
+            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION |
+            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+        );
+        try {
+            startActivityForResult(call, intent, "onLocalFolderPicked");
+        } catch (ActivityNotFoundException e) {
+            call.reject("没有可用的系统目录选择器");
+        }
+    }
+
+    @ActivityCallback
+    private void onLocalFolderPicked(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            JSObject ret = new JSObject();
+            ret.put("canceled", true);
+            call.resolve(ret);
+            return;
+        }
+        Context ctx = getContext();
+        if (ctx == null) {
+            call.reject("上下文不可用");
+            return;
+        }
+        Intent data = result.getData();
+        final Uri treeUri = data.getData();
+        takePersistableReadPermission(treeUri, data);
+        final Context appCtx = ctx.getApplicationContext();
+        runOnIo(call, () -> {
+            JSObject scanned = LocalAudioBridge.scanTreeUri(appCtx, treeUri);
+            JSObject folder = new JSObject();
+            folder.put("treeUri", treeUri.toString());
+            folder.put("name", scanned.getString("folderName", "Music"));
+            JSObject out = new JSObject();
+            out.put("canceled", false);
+            out.put("folder", folder);
+            Object tracks = scanned.opt("tracks");
+            out.put("tracks", tracks != null ? tracks : new JSArray());
+            call.resolve(out);
+        });
+    }
+
+    /** 为单首本地音频手动选择 .lrc 歌词文件 */
+    @PluginMethod
+    public void pickLocalLrc(PluginCall call) {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivityForResult(call, intent, "onLocalLrcPicked");
+        } catch (ActivityNotFoundException e) {
+            call.reject("没有可用的系统文件选择器");
+        }
+    }
+
+    @ActivityCallback
+    private void onLocalLrcPicked(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+            JSObject ret = new JSObject();
+            ret.put("canceled", true);
+            call.resolve(ret);
+            return;
+        }
+        Context ctx = getContext();
+        if (ctx == null) {
+            call.reject("上下文不可用");
+            return;
+        }
+        final Uri lrcUri = result.getData().getData();
+        final Context appCtx = ctx.getApplicationContext();
+        runOnIo(call, () -> {
+            JSObject out = LocalAudioBridge.readSingleLrcDocument(appCtx, lrcUri);
+            out.put("canceled", false);
+            call.resolve(out);
+        });
+    }
+
+    /** 重新扫描已持久化的 SAF 目录，检查权限并返回最新音频清单 */
+    @PluginMethod
+    public void scanLocalFolder(PluginCall call) {
+        String treeUriStr = call.getString("treeUri", "");
+        if (treeUriStr == null || treeUriStr.isEmpty()) {
+            call.reject("缺少 treeUri");
+            return;
+        }
+        Context ctx = getContext();
+        if (ctx == null) {
+            call.reject("上下文不可用");
+            return;
+        }
+        final Uri treeUri = Uri.parse(treeUriStr);
+        final Context appCtx = ctx.getApplicationContext();
+        runOnIo(call, () -> {
+            if (!LocalAudioBridge.canAccessTree(appCtx, treeUri)) {
+                JSObject denied = new JSObject();
+                denied.put("permissionDenied", true);
+                denied.put("tracks", new JSArray());
+                call.resolve(denied);
+                return;
+            }
+            call.resolve(LocalAudioBridge.scanTreeUri(appCtx, treeUri));
+        });
+    }
+
+    /** 播放前校验 SAF URI 可读性并注册零复制同源流地址（/__local_audio__/<localId>） */
+    @PluginMethod
+    public void prepareLocalStream(PluginCall call) {
+        String localId = call.getString("localId", "");
+        String contentUriStr = call.getString("contentUri", "");
+        String mimeType = call.getString("mimeType", "");
+        String fileName = call.getString("fileName", "");
+        if (localId == null || localId.isEmpty() || contentUriStr == null || contentUriStr.isEmpty()) {
+            JSObject missing = new JSObject();
+            missing.put("status", "missing");
+            call.resolve(missing);
+            return;
+        }
+        Context ctx = getContext();
+        if (ctx == null) {
+            call.reject("上下文不可用");
+            return;
+        }
+        final Uri uri = Uri.parse(contentUriStr);
+        final String resolvedMime = (mimeType != null && !mimeType.isEmpty())
+            ? mimeType
+            : (fileName != null && !fileName.isEmpty() ? LocalAudioBridge.mimeTypeForAudio(fileName, "") : "");
+        final Context appCtx = ctx.getApplicationContext();
+        runOnIo(call, () -> {
+            String status = LocalAudioBridge.checkUriAccess(appCtx, uri);
+            JSObject out = new JSObject();
+            out.put("status", status);
+            if ("ok".equals(status)) {
+                String streamUrl = LocalAudioBridge.registerStream(localId, uri, resolvedMime);
+                out.put("streamUrl", streamUrl);
+            }
+            call.resolve(out);
+        });
+    }
+
+    /** 检查已保存的 SAF 文件夹与独立文件是否仍具备可读权限 */
+    @PluginMethod
+    public void checkLocalPermissions(PluginCall call) {
+        Context ctx = getContext();
+        if (ctx == null) {
+            JSObject out = new JSObject();
+            out.put("needsPermission", false);
+            call.resolve(out);
+            return;
+        }
+        final List<String> treeUris = jsArrayToStrings(call.getArray("treeUris"));
+        final List<String> fileUris = jsArrayToStrings(call.getArray("fileUris"));
+        final Context appCtx = ctx.getApplicationContext();
+        runOnIo(call, () -> {
+            boolean needsTree = LocalAudioBridge.checkTreesPermissionNeeded(appCtx, treeUris);
+            boolean needsFile = LocalAudioBridge.checkFilesPermissionNeeded(appCtx, fileUris);
+            JSObject out = new JSObject();
+            out.put("needsPermission", needsTree || needsFile);
+            out.put("needsTreePermission", needsTree);
+            out.put("needsFilePermission", needsFile);
+            call.resolve(out);
+        });
+    }
+
+    /** 移出单条或清空本地音频时注销已注册的流句柄 */
+    @PluginMethod
+    public void releaseLocalStreams(PluginCall call) {
+        if (Boolean.TRUE.equals(call.getBoolean("clearAll", false))) {
+            LocalAudioBridge.clearStreams();
+        } else {
+            LocalAudioBridge.unregisterStreams(jsArrayToStrings(call.getArray("localIds")));
+        }
+        call.resolve();
+    }
+
+    private void takePersistableReadPermission(Uri uri, Intent data) {
+        if (uri == null) return;
+        int flags = data != null ? (data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) : Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        if (flags == 0) flags = Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        try {
+            getContext().getContentResolver().takePersistableUriPermission(uri, flags);
+        } catch (SecurityException ignored) {
+            // 部分第三方文件管理器不支持持久授权，保留当前会话可读
+        }
+    }
+
+    private void runOnIo(PluginCall call, Runnable task) {
+        ExecutorService exec = ioExecutor;
+        if (exec == null || exec.isShutdown()) {
+            call.reject("插件已销毁");
+            return;
+        }
+        exec.execute(() -> {
+            try {
+                task.run();
+            } catch (Exception e) {
+                call.reject("本地音频操作失败: " + e.getMessage());
+            }
+        });
+    }
+
+    private static List<String> jsArrayToStrings(JSArray arr) {
+        List<String> list = new ArrayList<>();
+        if (arr == null) return list;
+        for (int i = 0; i < arr.length(); i++) {
+            String s = arr.optString(i, "");
+            if (s != null && !s.isEmpty()) list.add(s);
+        }
+        return list;
     }
 
     private boolean isIgnoringBatteryOptimizations() {

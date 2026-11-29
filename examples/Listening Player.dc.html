@@ -2579,6 +2579,7 @@ async function artworkDataUrl(coverUrl) {
   try {
     const local = coverObjectUrls.get(coverUrl);
     if (local) blob = await (await fetch(local)).blob();
+    else if (coverUrl.startsWith('blob:')) blob = await (await fetch(coverUrl)).blob();
     else if (navigator.onLine) blob = await fetchCoverBlob(coverUrl);
   } catch (e) { blob = null; }
   if (!blob) return null;
@@ -2625,7 +2626,7 @@ const mediaSessionBridge = {
     const token = ++this._metaToken;
     const base = { artist: track.artist || '', album: track.album || '' };
     const coverKey = httpsCover(track.cover);
-    const coverIsLocal = !!coverKey && (coverObjectUrls.has(coverKey) || nativeArtworkCache.has(coverKey));
+    const coverIsLocal = !!coverKey && (coverKey.startsWith('blob:') || coverObjectUrls.has(coverKey) || nativeArtworkCache.has(coverKey));
     const first = (coverIsLocal && await artworkDataUrl(track.cover)) || await appIconDataUrl();
     if (token !== this._metaToken) return;
     nativeCall('MediaSession', 'setMetadata', { ...base, title: this._nativeTitle, artwork: first ? [{ src: first }] : [] }).catch(() => {});
@@ -3622,7 +3623,7 @@ class Component extends DCLogic {
       // 通知、降低后台执行优先级，导致后台连续自动切歌失败。真正的暂停（用户点暂停按钮，或系统通知栏
       // 点暂停）此时 a.ended 一定是 false，不受影响。
       if (a.ended) return;
-      if (this.state.loadingTrackId != null && (!a.src || a.src === window.location.href)) return;
+      if ((this.state.loadingTrackId != null || this._mediaBuffering) && (!a.src || a.src === window.location.href)) return;
       this.flushListening();
       this.saveCurrentLocalProgress();
       this.setState({ playing: false });
@@ -3831,7 +3832,7 @@ class Component extends DCLogic {
   selectPlaylist(id) {
     this.patch({ page: 'library', viewingPlaylistId: id, openMenu: null });
     if (id === LOCAL_VIEW_ID && window.ListeningLocalAudio) {
-      window.ListeningLocalAudio.store.checkAnyPermissionNeeded()
+      this.checkLocalPermissionsState()
         .then(needs => { if (this.state.localNeedsPermission !== needs) this.patch({ localNeedsPermission: needs }); })
         .catch(() => {});
     }
@@ -4090,16 +4091,39 @@ class Component extends DCLogic {
     this.patch({ localResumeMap: nextMap });
   }
 
+  hasNativeLocalBridge() {
+    return IS_NATIVE && nativeHas('AppShell');
+  }
+
+  async checkLocalPermissionsState(records, folders) {
+    const LA = window.ListeningLocalAudio;
+    if (!LA) return false;
+    let needs = await LA.store.checkAnyPermissionNeeded();
+    if (!needs && this.hasNativeLocalBridge()) {
+      const [recs, flds] = (records && folders)
+        ? [records, folders]
+        : await Promise.all([LA.store.listTracks(), LA.store.listFolders()]);
+      const treeUris = flds.filter(f => f && f.treeUri).map(f => f.treeUri);
+      const fileUris = recs.filter(r => r && r.storageMode === 'native-uri' && r.contentUri && !r.folderId).map(r => r.contentUri);
+      if (treeUris.length || fileUris.length) {
+        const res = await nativeCall('AppShell', 'checkLocalPermissions', { treeUris, fileUris }).catch(() => null);
+        if (res && res.needsPermission) needs = true;
+      }
+    }
+    return needs;
+  }
+
   async loadLocalLibrary() {
     const LA = window.ListeningLocalAudio;
     if (!LA) return;
     const [records, folders] = await Promise.all([LA.store.listTracks(), LA.store.listFolders()]);
-    const needsPerm = await LA.store.checkAnyPermissionNeeded();
+    const needsPerm = await this.checkLocalPermissionsState(records, folders);
     if (!this._localCoverUrls) this._localCoverUrls = new Map();
     const keepIds = new Set(records.map(r => r.localId));
     for (const [k, url] of [...this._localCoverUrls.entries()]) {
       if (!keepIds.has(k)) {
         try { URL.revokeObjectURL(url); } catch (e) {}
+        nativeArtworkCache.delete(url);
         this._localCoverUrls.delete(k);
       }
     }
@@ -4116,6 +4140,7 @@ class Component extends DCLogic {
         this._localCoverUrls.set(rec.localId, coverUrl);
       } else if (!rec.coverBlob && coverUrl) {
         try { URL.revokeObjectURL(coverUrl); } catch (e) {}
+        nativeArtworkCache.delete(coverUrl);
         this._localCoverUrls.delete(rec.localId);
         coverUrl = null;
       }
@@ -4200,6 +4225,24 @@ class Component extends DCLogic {
     const LA = window.ListeningLocalAudio;
     if (!LA) return;
     this.closeMenu();
+    if (this.hasNativeLocalBridge()) {
+      try {
+        const res = await nativeCall('AppShell', 'pickLocalFiles');
+        if (!res || res.canceled) return;
+        const tracks = Array.isArray(res.tracks) ? res.tracks : [];
+        const lrcFiles = Array.isArray(res.lrcFiles) ? res.lrcFiles : [];
+        if (!tracks.length && lrcFiles.length) {
+          await this.matchNativeStandaloneLrc(lrcFiles);
+          return;
+        }
+        if (!tracks.length) { this.showToast(tr('localNoAudioFound')); return; }
+        await this.importNativeLocalTracks(tracks, { folderId: null });
+        if (lrcFiles.length) await this.matchNativeStandaloneLrc(lrcFiles, { silentWhenNone: true });
+        return;
+      } catch (e) {
+        console.warn('native pickLocalFiles failed, falling back to input:', e);
+      }
+    }
     if (!IS_NATIVE && typeof window.showOpenFilePicker === 'function') {
       try {
         const handles = await window.showOpenFilePicker({
@@ -4242,6 +4285,33 @@ class Component extends DCLogic {
     const LA = window.ListeningLocalAudio;
     if (!LA) return;
     this.closeMenu();
+    if (this.hasNativeLocalBridge()) {
+      try {
+        const res = await nativeCall('AppShell', 'pickLocalFolder');
+        if (!res || res.canceled || !res.folder || !res.folder.treeUri) return;
+        const existingFolders = await LA.store.listFolders();
+        const match = existingFolders.find(f => f && f.treeUri === res.folder.treeUri);
+        const folderId = match ? match.folderId : ('fld_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7));
+        await LA.store.putFolder({
+          folderId,
+          name: res.folder.name || 'Music',
+          treeUri: res.folder.treeUri,
+          addedAt: match ? match.addedAt : Date.now(),
+        });
+        const tracks = Array.isArray(res.tracks) ? res.tracks : [];
+        if (!tracks.length) {
+          await this.loadLocalLibrary();
+          this.showToast(tr('localNoAudioFound'));
+          return;
+        }
+        await this.importNativeLocalTracks(tracks, { folderId });
+        return;
+      } catch (e) {
+        console.warn('native pickLocalFolder failed:', e);
+        this.showToast(tr('localNoAudioFound'));
+        return;
+      }
+    }
     if (typeof window.showDirectoryPicker !== 'function') {
       this.pickLocalFiles();
       return;
@@ -4271,6 +4341,109 @@ class Component extends DCLogic {
       return;
     }
     await this.importLocalHandles(audioFiles, lrcByDirAndStem, { folderId });
+  }
+
+  async importNativeLocalTracks(items, { folderId = null, silent = false } = {}) {
+    const LA = window.ListeningLocalAudio;
+    if (!LA || !Array.isArray(items) || !items.length) return { added: 0, updated: 0 };
+    const existing = await LA.store.listTracks();
+    const byUri = new Map();
+    const bySig = new Map();
+    for (const r of existing) {
+      if (r.storageMode === 'native-uri' && r.contentUri) byUri.set(r.contentUri, r);
+      if (r.signature) bySig.set(r.signature, r);
+    }
+    const toSave = [];
+    let added = 0;
+    let updated = 0;
+    const baseTime = Date.now();
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item || !item.contentUri) continue;
+      const fileName = item.fileName || item.title || 'audio';
+      const relPath = item.relPath || fileName;
+      const scopedPath = folderId ? `${folderId}::${relPath}` : relPath;
+      const sig = LA.makeLocalSignature(fileName, item.fileSize || 0, item.lastModified || 0, scopedPath);
+      let prev = byUri.get(item.contentUri) || null;
+      if (!prev) {
+        const cand = bySig.get(sig);
+        if (cand && (cand.storageMode !== 'native-uri' || cand.contentUri === item.contentUri)) prev = cand;
+      }
+      const nextCoverBlob = item.coverBase64 ? LA.base64ToBlob(item.coverBase64, item.coverMime || 'image/jpeg') : null;
+      const localId = prev ? prev.localId : ('loc_' + baseTime + '_' + i + '_' + Math.random().toString(36).slice(2, 6));
+      if (nextCoverBlob && this._localCoverUrls && this._localCoverUrls.has(localId)) {
+        const oldUrl = this._localCoverUrls.get(localId);
+        try { URL.revokeObjectURL(oldUrl); } catch (e) {}
+        nativeArtworkCache.delete(oldUrl);
+        this._localCoverUrls.delete(localId);
+      }
+      if (prev) updated++; else added++;
+      const fallbackMeta = LA.parseFilenameMeta(fileName);
+      const rec = {
+        localId,
+        signature: sig,
+        storageMode: 'native-uri',
+        contentUri: item.contentUri,
+        mimeType: item.mimeType || '',
+        folderId: folderId || (prev && prev.folderId) || null,
+        relPath,
+        fileName,
+        fileSize: item.fileSize || 0,
+        lastModified: item.lastModified || 0,
+        title: (item.title && item.title.trim()) ? item.title.trim() : fallbackMeta.title,
+        artist: (item.artist && item.artist.trim()) ? item.artist.trim() : (fallbackMeta.artist || ''),
+        album: (item.album && item.album.trim()) ? item.album.trim() : '',
+        duration: (Number(item.duration) > 0 ? Number(item.duration) : 0) || (prev && prev.duration) || 0,
+        lrc: (item.lrc && item.lrc.trim()) ? item.lrc : ((prev && prev.lrc) || null),
+        coverBlob: nextCoverBlob || (prev && prev.coverBlob) || null,
+        addedAt: prev ? prev.addedAt : (baseTime + (items.length - i)),
+      };
+      toSave.push(rec);
+      byUri.set(rec.contentUri, rec);
+      bySig.set(sig, rec);
+    }
+
+    if (toSave.length) {
+      await LA.store.putTracks(toSave);
+    }
+    await this.loadLocalLibrary();
+    this.syncCurrentLocalLyrics();
+    if (!silent) {
+      if (added > 0 && updated > 0) this.showToast(tr('localImportUpdated', added, updated));
+      else if (added > 0) this.showToast(tr('localImported', added));
+      else if (updated > 0) this.showToast(tr('localImportUpdated', 0, updated));
+      else this.showToast(tr('localNoAudioFound'));
+    }
+    return { added, updated };
+  }
+
+  async matchNativeStandaloneLrc(lrcItems, { silentWhenNone = false } = {}) {
+    const LA = window.ListeningLocalAudio;
+    if (!LA || !Array.isArray(lrcItems) || !lrcItems.length) return;
+    const existing = await LA.store.listTracks();
+    const byStem = new Map();
+    for (const r of existing) {
+      const s1 = LA.fileBaseKey(r.fileName || '');
+      const s2 = String(r.title || '').trim().toLowerCase();
+      if (s1) byStem.set(s1, r);
+      if (s2 && !byStem.has(s2)) byStem.set(s2, r);
+    }
+    let matched = 0;
+    for (const item of lrcItems) {
+      if (!item || !item.name || !item.lrc || !item.lrc.trim()) continue;
+      const rec = byStem.get(LA.fileBaseKey(item.name));
+      if (!rec) continue;
+      await LA.store.updateTrackMeta(rec.localId, { lrc: item.lrc });
+      matched++;
+    }
+    if (matched) {
+      await this.loadLocalLibrary();
+      this.syncCurrentLocalLyrics();
+      this.showToast(tr('localLrcMatched', matched));
+    } else if (!silentWhenNone) {
+      this.showToast(tr('localNoAudioFound'));
+    }
   }
 
   async matchStandaloneLrcFiles(lrcFiles) {
@@ -4484,6 +4657,33 @@ class Component extends DCLogic {
     let totalMissing = 0;
     const existingTracks = await LA.store.listTracks();
     for (const folder of folders) {
+      if (folder.treeUri && this.hasNativeLocalBridge()) {
+        let res;
+        try {
+          res = await nativeCall('AppShell', 'scanLocalFolder', { treeUri: folder.treeUri });
+        } catch (e) {
+          this.patch({ localNeedsPermission: true });
+          this.showToast(tr('localPermissionDenied'));
+          return;
+        }
+        if (!res || res.permissionDenied) {
+          this.patch({ localNeedsPermission: true });
+          this.showToast(tr('localPermissionDenied'));
+          return;
+        }
+        const scannedTracks = Array.isArray(res.tracks) ? res.tracks : [];
+        const foundUris = new Set(scannedTracks.map(t => t && t.contentUri).filter(Boolean));
+        for (const rec of existingTracks) {
+          if (rec.folderId === folder.folderId && rec.storageMode === 'native-uri' && !foundUris.has(rec.contentUri)) {
+            totalMissing++;
+          }
+        }
+        if (scannedTracks.length) {
+          const imp = await this.importNativeLocalTracks(scannedTracks, { folderId: folder.folderId, silent: true });
+          totalAdded += imp.added;
+        }
+        continue;
+      }
       if (!folder.dirHandle) continue;
       if (typeof folder.dirHandle.queryPermission === 'function') {
         let p = await folder.dirHandle.queryPermission({ mode: 'read' });
@@ -4513,6 +4713,23 @@ class Component extends DCLogic {
   async reauthorizeLocal() {
     const LA = window.ListeningLocalAudio;
     if (!LA) return;
+    if (this.hasNativeLocalBridge()) {
+      const [recs, flds] = await Promise.all([LA.store.listTracks(), LA.store.listFolders()]);
+      const treeUris = flds.filter(f => f && f.treeUri).map(f => f.treeUri);
+      const fileUris = recs.filter(r => r && r.storageMode === 'native-uri' && r.contentUri && !r.folderId).map(r => r.contentUri);
+      const res = (treeUris.length || fileUris.length)
+        ? await nativeCall('AppShell', 'checkLocalPermissions', { treeUris, fileUris }).catch(() => null)
+        : { needsPermission: false };
+      if (!res || !res.needsPermission) {
+        this.patch({ localNeedsPermission: false });
+        this.showToast(tr('localPermissionGranted'));
+        return;
+      }
+      const openFolder = res.needsTreePermission === true || (res.needsTreePermission === undefined && treeUris.length > 0);
+      if (openFolder) await this.pickLocalFolder();
+      else await this.pickLocalFiles();
+      return;
+    }
     const granted = await LA.store.requestAllPermissions();
     this.patch({ localNeedsPermission: !granted });
     this.showToast(tr(granted ? 'localPermissionGranted' : 'localPermissionDenied'));
@@ -4594,6 +4811,22 @@ class Component extends DCLogic {
     this.closeLocalTrackModal();
     const track = this.state.queue.find(t => t.id === trackId && t.source === 'local');
     if (!track || !track.songid) return;
+    if (this.hasNativeLocalBridge()) {
+      try {
+        const res = await nativeCall('AppShell', 'pickLocalLrc');
+        if (!res || res.canceled) return;
+        const text = typeof res.lrc === 'string' ? res.lrc : '';
+        if (!text.trim()) { this.showToast(tr('localLrcFailed')); return; }
+        await LA.store.updateTrackMeta(track.songid, { lrc: text });
+        track.lrc = text;
+        this.patch(s => ({ queue: [...s.queue] }));
+        if (this.state.currentId === track.id) this.parseAndSetLyrics(text, track.id);
+        this.showToast(tr('localLrcImported'));
+        return;
+      } catch (e) {
+        console.warn('native pickLocalLrc failed, falling back to input:', e);
+      }
+    }
     const files = await this.openHiddenFilePicker({ accept: '.lrc,text/plain', multiple: false });
     if (!files.length) return;
     try {
@@ -4631,6 +4864,9 @@ class Component extends DCLogic {
     const track = this.state.queue.find(t => t.id === trackId && t.source === 'local');
     if (!track) return;
     if (LA && track.songid) {
+      if (this.hasNativeLocalBridge()) {
+        nativeCall('AppShell', 'releaseLocalStreams', { localIds: [track.songid] }).catch(() => {});
+      }
       await LA.store.deleteTrack(track.songid);
       const nextMap = LA.clearLocalProgress(track.songid);
       this.patch({ localResumeMap: nextMap });
@@ -4652,6 +4888,9 @@ class Component extends DCLogic {
     const localIdSet = new Set(this.state.localTrackIds || []);
     const wasLocalCurrent = localIdSet.has(this.state.currentId);
     if (wasLocalCurrent) this.unloadAudio();
+    if (this.hasNativeLocalBridge()) {
+      nativeCall('AppShell', 'releaseLocalStreams', { clearAll: true }).catch(() => {});
+    }
     await LA.store.clearAll();
     const nextMap = LA.clearAllLocalProgress();
     const nextOrder = this.state.playOrder.filter(id => !localIdSet.has(id));
@@ -5801,7 +6040,7 @@ class Component extends DCLogic {
     this._mediaBuffering = true;
     this.syncMediaSessionPosition(true);
 
-    // 本地音频：零联网，直接从独立本地库或文件句柄读取并生成 blob: 播放
+    // 本地音频：零联网；Web 走文件句柄 / IndexedDB Blob，APK 走原生 SAF 零复制同源流（/__local_audio__/<id>）
     if (track.source === 'local') {
       if (track.lrc) this.parseAndSetLyrics(track.lrc, track.id);
       else this.markLyricsUnavailable(track.id);
@@ -5825,23 +6064,10 @@ class Component extends DCLogic {
         this.patch({ playing: false, loadingTrackId: null, ...(extraPatch || {}) });
         this.showToast(toastText);
       };
-      const LA = window.ListeningLocalAudio;
-      if (!LA) { failLocal(tr('localPlayFailed')); return; }
-      LA.store.getTrackFile(track.songid, { requestPermission: true }).then(res => {
-        if (myToken !== this._loadToken) return;
-        if (res.status === 'permission-needed') {
-          failLocal(tr('localPermissionDenied'), { localNeedsPermission: true });
-          return;
-        }
-        if (res.status !== 'ok' || !res.file) {
-          failLocal(tr('localFileMissing'));
-          return;
-        }
-        diagLog('音源', { 走: '本地音频' });
+      const playLocalSrc = (srcUrl) => {
         this._playingFromCache = false;
         this._mediaSourceToken = myToken;
-        this._objectUrl = URL.createObjectURL(res.file);
-        a.src = this._objectUrl;
+        a.src = srcUrl;
         if (resumeAt > 0) {
           const applySeek = () => {
             if (myToken !== this._loadToken) return;
@@ -5859,11 +6085,54 @@ class Component extends DCLogic {
         this.applyUserVolume(this.state.volume);
         this.resumeAudioContext();
         a.play().catch(e => { console.error('local play error:', e); this.handlePlaybackFailure('local play() rejected: ' + e, myToken); });
-      }).catch(e => {
-        if (myToken !== this._loadToken) return;
-        console.error('local file read error:', e);
-        failLocal(tr('localFileMissing'));
-      });
+      };
+      const LA = window.ListeningLocalAudio;
+      if (!LA) { failLocal(tr('localPlayFailed')); return; }
+      (async () => {
+        try {
+          const res = await LA.store.getTrackFile(track.songid, { requestPermission: true });
+          if (myToken !== this._loadToken) return;
+          if (res.status === 'native-uri') {
+            if (!this.hasNativeLocalBridge() || !res.record || !res.record.contentUri) {
+              failLocal(tr('localFileMissing'));
+              return;
+            }
+            const prep = await nativeCall('AppShell', 'prepareLocalStream', {
+              localId: track.songid,
+              contentUri: res.record.contentUri,
+              mimeType: res.record.mimeType || '',
+              fileName: res.record.fileName || '',
+            });
+            if (myToken !== this._loadToken) return;
+            if (prep && prep.status === 'permission-needed') {
+              failLocal(tr('localPermissionDenied'), { localNeedsPermission: true });
+              return;
+            }
+            if (!prep || prep.status !== 'ok' || !prep.streamUrl) {
+              failLocal(tr('localFileMissing'));
+              return;
+            }
+            diagLog('音源', { 走: '本地音频(SAF)' });
+            playLocalSrc(prep.streamUrl);
+            return;
+          }
+          if (res.status === 'permission-needed') {
+            failLocal(tr('localPermissionDenied'), { localNeedsPermission: true });
+            return;
+          }
+          if (res.status !== 'ok' || !res.file) {
+            failLocal(tr('localFileMissing'));
+            return;
+          }
+          diagLog('音源', { 走: '本地音频' });
+          this._objectUrl = URL.createObjectURL(res.file);
+          playLocalSrc(this._objectUrl);
+        } catch (e) {
+          if (myToken !== this._loadToken) return;
+          console.error('local file read error:', e);
+          failLocal(tr('localFileMissing'));
+        }
+      })();
       return;
     }
 
@@ -6029,7 +6298,7 @@ class Component extends DCLogic {
     const a = this._audio;
     if (!a) return;
     const s = this.state;
-    if (s.playing) {
+    if (s.playing || (s.loadingTrackId != null && (!a.src || a.src === window.location.href))) {
       if (s.loadingTrackId != null && (!a.src || a.src === window.location.href)) {
         // 音源尚未装入（例如异步读取本地文件期间点暂停）：作废在途加载，避免读完后自行开始播放
         this.unloadAudio();
@@ -6511,7 +6780,7 @@ class Component extends DCLogic {
         showPlaylistActions: isLocalView || (isPlaylistView && displayTracks.length > 0),
         showPlayAll: isPlaylistView && displayTracks.length > 0,
         addFilesBtnClass: displayTracks.length === 0 ? 'sw-btn sw-btn-primary' : 'sw-btn sw-btn-outline',
-        canPickLocalFolder: IS_NATIVE || typeof window.showDirectoryPicker === 'function',
+        canPickLocalFolder: (IS_NATIVE && nativeHas('AppShell')) || typeof window.showDirectoryPicker === 'function',
         showLocalPermissionNotice: isLocalView && !!s.localNeedsPermission,
         showLocalDropHint: isLocalView && !IS_NATIVE,
         localDropHintClass: 'sw-local-drop-hint' + (s.localDragging ? ' is-dragover' : ''),

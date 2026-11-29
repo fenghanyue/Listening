@@ -277,4 +277,16 @@ check('scanDirectoryHandle recursively finds audio files and scopes .lrc matchin
   && !scanned.lrcByDirAndStem.has('Sub::pod'),
   { count: scanned.audioFiles.length, lrcKeys: [...scanned.lrcByDirAndStem.keys()] });
 
+// ---- 10. base64ToBlob（安卓原生封面缩略图解码） ----
+const pngB64 = Buffer.from(TINY_PNG).toString('base64');
+const decodedBlob = LA.base64ToBlob(pngB64, 'image/png');
+const decodedBytes = decodedBlob ? new Uint8Array(await decodedBlob.arrayBuffer()) : null;
+check('base64ToBlob decodes valid base64 into Blob with exact bytes and MIME, and returns null on invalid input',
+  !!decodedBlob && decodedBlob.type === 'image/png'
+  && decodedBytes && decodedBytes.length === TINY_PNG.length
+  && decodedBytes.every((b, idx) => b === TINY_PNG[idx])
+  && LA.base64ToBlob('', 'image/png') === null
+  && LA.base64ToBlob('!!!not-base64!!!', 'image/png') === null,
+  { size: decodedBlob?.size, type: decodedBlob?.type });
+
 process.exit(finish());

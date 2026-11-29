@@ -1,6 +1,6 @@
 # 本地音频播放与版本更新提示（PRD）
 
-> 状态：一期已完成（网页端本地播放与版本更新提示）；二期待启动（安卓原生 SAF 零复制桥） ｜ 适用端：网页版（含 PWA）与安卓 APK（共用 [`examples/Listening Player.dc.html`](../examples/Listening%20Player.dc.html)）
+> 状态：一期（网页端本地播放与版本更新提示）与二期（安卓原生 SAF 零复制桥）均已完成 ｜ 适用端：网页版（含 PWA）与安卓 APK（共用 [`examples/Listening Player.dc.html`](../examples/Listening%20Player.dc.html)）
 
 ---
 

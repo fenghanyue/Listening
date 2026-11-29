@@ -720,6 +720,10 @@
     });
     if (!rec) return { status: 'missing' };
 
+    if (rec.storageMode === 'native-uri' && rec.contentUri) {
+      return { status: 'native-uri', record: rec };
+    }
+
     if (rec.storageMode === 'handle' && rec.fileHandle) {
       try {
         if (typeof rec.fileHandle.queryPermission === 'function') {
@@ -828,6 +832,19 @@
     return `${key.toLowerCase()}::${size || 0}::${lastModified || 0}`;
   }
 
+  function base64ToBlob(base64, mimeType = 'image/jpeg') {
+    if (!base64 || typeof base64 !== 'string') return null;
+    try {
+      const clean = base64.replace(/\s+/g, '');
+      const bin = atob(clean);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      return new Blob([bytes], { type: mimeType || 'image/jpeg' });
+    } catch (e) {
+      return null;
+    }
+  }
+
   const api = {
     AUDIO_EXTS,
     LOCAL_PROGRESS_KEY,
@@ -847,6 +864,7 @@
     clearLocalProgress,
     clearAllLocalProgress,
     makeLocalSignature,
+    base64ToBlob,
     scanDirectoryHandle,
     store: {
       listTracks,
