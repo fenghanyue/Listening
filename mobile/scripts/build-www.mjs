@@ -18,7 +18,7 @@ const SRC = path.join(HERE, '..', '..', 'examples');
 const OUT = path.join(HERE, '..', 'www');
 
 const PAGE = 'Listening Player.dc.html';
-const FILES = ['support.js', 'api-bundle.js', 'sw.js', 'manifest.json'];
+const FILES = ['support.js', 'api-bundle.js', 'local-audio.js', 'sw.js', 'manifest.json'];
 const DIRS = ['icons', 'vendor'];
 
 // <script src=…> / <link href=…>（样式、字体预加载、图标）指向外网的；CSS 里 @import / url() 指向外网的

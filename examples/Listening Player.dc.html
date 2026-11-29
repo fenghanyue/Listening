@@ -103,6 +103,7 @@
 <script src="./vendor/hls.min.js"></script>
 <script src="./support.js"></script>
 <script src="./api-bundle.js"></script>
+<script src="./local-audio.js"></script>
 <script>
 // 封面图片浏览器缓存（sw.js）：特性检测，不支持的浏览器直接跳过，不影响播放主功能
 if ('serviceWorker' in navigator) {
@@ -616,6 +617,32 @@ label.sw-field-label { display: block; }
 .sw-search-cancel { height: 64px; }
 }
 
+    /* ---------- 本地音频 & 版本更新说明（瑞士风格） ---------- */
+    .sw-lib-sec + .sw-lib-sec { margin-top: 28px; }
+    .sw-lib-sec > .sw-label { display: block; margin-bottom: 10px; }
+    .sw-src.is-local { padding: 0 5px; height: 17px; line-height: 15px; border: 1px solid var(--ink-2); font-size: 11px; font-weight: 600; color: var(--ink-2); }
+    .sw-resume-tag { flex-shrink: 0; font-size: 12px; font-weight: 600; color: var(--red); font-variant-numeric: tabular-nums; }
+    .sw-local-notice { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 16px; border: 2px solid var(--ink); padding: 12px 16px; margin-bottom: 20px; background: var(--bg); }
+    .sw-local-notice p { flex: 1 1 220px; font-size: 13px; line-height: 1.5; color: var(--ink); }
+    .sw-local-drop-hint { display: none; margin-top: 20px; padding: 14px 16px; border: 1px dashed var(--rule); font-size: 12.5px; color: var(--ink-2); text-align: center; }
+    .sw-local-drop-hint.is-dragover { border-color: var(--ink); color: var(--ink); background: var(--hover); }
+    @media (hover: hover) and (pointer: fine) {
+      .sw-local-drop-hint { display: block; }
+    }
+    .sw-release-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+    .sw-release-kicker { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--red); }
+    .sw-release-ver { font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .sw-release-list { border-top: 2px solid var(--ink); margin-top: 14px; }
+    .sw-release-item { display: grid; grid-template-columns: 28px minmax(0, 1fr); column-gap: 12px; align-items: start; padding: 12px 0; border-bottom: 1px solid var(--rule); }
+    .sw-release-item .sw-idx { padding-top: 2px; }
+    .sw-release-item-t { font-size: 15px; font-weight: 700; line-height: 1.3; color: var(--ink); }
+    .sw-release-item-d { font-size: 13px; color: var(--ink-2); margin-top: 4px; line-height: 1.5; overflow-wrap: anywhere; }
+    .sw-sheet-actions { border-top: 2px solid var(--ink); }
+    .sw-sheet-action { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 54px; padding: 10px 0; border-bottom: 1px solid var(--rule); font-size: 15px; color: var(--ink); text-align: left; }
+    .sw-sheet-action .ms { font-size: 22px; color: var(--ink-2); }
+    .sw-sheet-action-main { flex: 1; min-width: 0; }
+    .sw-sheet-action.is-danger, .sw-sheet-action.is-danger .ms { color: var(--red); }
+
   </style>
 </helmet>
 
@@ -634,7 +661,7 @@ label.sw-field-label { display: block; }
 
   <div class="sw-body">
 
-    <main class="sw-main dc-scroll-area dc-scrollbar">
+    <main class="sw-main dc-scroll-area dc-scrollbar" onDragOver="{{ H.onLocalDragOver }}" onDragLeave="{{ H.onLocalDragLeave }}" onDrop="{{ H.onLocalDrop }}">
       <section class="sw-page">
 
         <sc-if value="{{ v.isSearchPage }}">
@@ -724,39 +751,80 @@ label.sw-field-label { display: block; }
               <button class="sw-btn sw-btn-primary" onclick="{{ H.openCreateModal }}"><span class="ms">add</span>{{ L.newBtn }}</button>
             </div>
           </div>
-          <div class="sw-lib-list">
-            <sc-for list="{{ v.playlistsRender }}" as="pl" hint-placeholder-count="3">
-              <button class="sw-lib-row sw-press" onclick="{{ pl.onClick }}">
-                <span class="sw-idx">{{ pl.indexLabel }}</span>
-                <span class="sw-lib-name"><span>{{ pl.name }}</span><sc-if value="{{ pl.hasGlyph }}"><span class="ms">{{ pl.glyph }}</span></sc-if></span>
-                <span class="sw-lib-count">{{ pl.countLabel }}</span>
-              </button>
-            </sc-for>
+          <div class="sw-lib-sec">
+            <span class="sw-label">{{ L.deviceSection }}</span>
+            <div class="sw-lib-list">
+              <sc-for list="{{ v.deviceEntriesRender }}" as="pl" hint-placeholder-count="2">
+                <button class="sw-lib-row sw-press" onclick="{{ pl.onClick }}">
+                  <span class="sw-idx">{{ pl.indexLabel }}</span>
+                  <span class="sw-lib-name"><span>{{ pl.name }}</span><sc-if value="{{ pl.hasGlyph }}"><span class="ms">{{ pl.glyph }}</span></sc-if></span>
+                  <span class="sw-lib-count">{{ pl.countLabel }}</span>
+                </button>
+              </sc-for>
+            </div>
+          </div>
+          <div class="sw-lib-sec">
+            <span class="sw-label">{{ L.myPlaylistsSection }}</span>
+            <div class="sw-lib-list">
+              <sc-for list="{{ v.playlistsRender }}" as="pl" hint-placeholder-count="3">
+                <button class="sw-lib-row sw-press" onclick="{{ pl.onClick }}">
+                  <span class="sw-idx">{{ pl.indexLabel }}</span>
+                  <span class="sw-lib-name"><span>{{ pl.name }}</span><sc-if value="{{ pl.hasGlyph }}"><span class="ms">{{ pl.glyph }}</span></sc-if></span>
+                  <span class="sw-lib-count">{{ pl.countLabel }}</span>
+                </button>
+              </sc-for>
+            </div>
           </div>
         </sc-if>
 
         <sc-if value="{{ v.isPlaylistView }}">
           <div class="{{ v.backRowClass }}">
             <button class="sw-back" onclick="{{ H.backFromPlaylist }}"><span class="ms">arrow_back</span>{{ L.playlists }}</button>
-            <button class="sw-icon-btn" onclick="{{ H.togglePlaylistMenu }}" aria-label="{{ L.more }}" title="{{ L.more }}"><span class="ms">more_vert</span></button>
+            <sc-if value="{{ v.showPlaylistMenuBtn }}">
+              <button class="sw-icon-btn" onclick="{{ H.togglePlaylistMenu }}" aria-label="{{ L.more }}" title="{{ L.more }}"><span class="ms">more_vert</span></button>
+            </sc-if>
             <sc-if value="{{ v.playlistMenuOpen }}">
               <div class="sw-menu-scrim" onclick="{{ H.closeMenu }}"></div>
               <div class="sw-menu" role="menu">
-                <button class="sw-menu-item" role="menuitem" onclick="{{ H.menuExportPlaylist }}"><span class="ms">ios_share</span><span>{{ L.exportPlaylist }}</span></button>
-                <sc-if value="{{ v.canDeletePlaylist }}">
-                  <button class="sw-menu-item" role="menuitem" onclick="{{ H.menuDeletePlaylist }}"><span class="ms">delete</span><span>{{ L.deletePlaylist }}</span></button>
+                <sc-if value="{{ v.isLocalView }}">
+                  <sc-if value="{{ v.hasLocalFolders }}">
+                    <button class="sw-menu-item" role="menuitem" onclick="{{ H.refreshLocalFolders }}"><span class="ms">history</span><span>{{ L.refreshLocalFolders }}</span></button>
+                  </sc-if>
+                  <sc-if value="{{ v.hasLocalTracks }}">
+                    <button class="sw-menu-item" role="menuitem" onclick="{{ H.clearLocalLibrary }}"><span class="ms">delete</span><span>{{ L.clearLocalLibrary }}</span></button>
+                  </sc-if>
+                </sc-if>
+                <sc-if value="{{ !v.isLocalView }}">
+                  <button class="sw-menu-item" role="menuitem" onclick="{{ H.menuExportPlaylist }}"><span class="ms">ios_share</span><span>{{ L.exportPlaylist }}</span></button>
+                  <sc-if value="{{ v.canDeletePlaylist }}">
+                    <button class="sw-menu-item" role="menuitem" onclick="{{ H.menuDeletePlaylist }}"><span class="ms">delete</span><span>{{ L.deletePlaylist }}</span></button>
+                  </sc-if>
                 </sc-if>
               </div>
             </sc-if>
           </div>
           <h1 class="sw-title">{{ v.playlistHeaderName }}</h1>
           <p class="sw-pl-meta">{{ v.statusText }}</p>
-          <sc-if value="{{ v.showPlayAll }}">
+          <sc-if value="{{ v.showPlaylistActions }}">
             <div class="sw-pl-btns">
-              <button class="sw-btn sw-btn-primary" onclick="{{ H.playAllInPlaylist }}"><span class="ms fill">play_arrow</span>{{ L.playAll }}</button>
+              <sc-if value="{{ v.showPlayAll }}">
+                <button class="sw-btn sw-btn-primary" onclick="{{ H.playAllInPlaylist }}"><span class="ms fill">play_arrow</span>{{ L.playAll }}</button>
+              </sc-if>
+              <sc-if value="{{ v.isLocalView }}">
+                <button class="{{ v.addFilesBtnClass }}" onclick="{{ H.pickLocalFiles }}"><span class="ms">add</span>{{ L.addLocalFiles }}</button>
+                <sc-if value="{{ v.canPickLocalFolder }}">
+                  <button class="sw-btn sw-btn-outline" onclick="{{ H.pickLocalFolder }}"><span class="ms">upload</span>{{ L.addLocalFolder }}</button>
+                </sc-if>
+              </sc-if>
               <sc-if value="{{ v.showCacheAll }}">
                 <button class="sw-btn sw-btn-outline" onclick="{{ H.cachePlaylist }}"><span class="{{ v.cacheAllIconClass }}">{{ v.cacheAllIcon }}</span>{{ v.cacheAllLabel }}</button>
               </sc-if>
+            </div>
+          </sc-if>
+          <sc-if value="{{ v.showLocalPermissionNotice }}">
+            <div class="sw-local-notice" role="status">
+              <p>{{ L.localNeedsPermissionText }}</p>
+              <button class="sw-btn sw-btn-primary" onclick="{{ H.reauthorizeLocal }}">{{ L.reauthorizeLocal }}</button>
             </div>
           </sc-if>
         </sc-if>
@@ -831,8 +899,9 @@ label.sw-field-label { display: block; }
           </div>
           <div class="sw-sec">
             <span class="sw-label">{{ L.about }}</span>
+            <div class="sw-set-row"><span class="sw-row-t">{{ L.version }} <span class="num">{{ v.appVersionText }}</span></span><sc-if value="{{ v.isNative }}"><button class="sw-btn-text" onclick="{{ H.checkUpdateNow }}">{{ L.checkUpdate }}</button></sc-if></div>
+            <button class="sw-set-row" onclick="{{ H.openReleaseNotes }}"><span class="sw-row-t">{{ L.whatsNew }}</span><span class="ms">arrow_forward</span></button>
             <sc-if value="{{ v.isNative }}">
-              <div class="sw-set-row"><span class="sw-row-t">{{ L.version }} <span class="num">{{ v.appVersionText }}</span></span><button class="sw-btn-text" onclick="{{ H.checkUpdateNow }}">{{ L.checkUpdate }}</button></div>
               <button class="sw-set-row" onclick="{{ H.openBatterySettings }}"><span class="sw-row-t">{{ L.backgroundSettings }}</span><span class="ms">arrow_forward</span></button>
             </sc-if>
             <button class="sw-set-row" onclick="{{ H.copyDiagLog }}"><span class="sw-row-t">{{ L.copyDiag }}</span><span class="ms">content_copy</span></button>
@@ -857,19 +926,25 @@ label.sw-field-label { display: block; }
                 <div class="sw-row-main">
                   <div class="sw-title-line">
                     <sc-if value="{{ t.sourceLogo }}"><img class="sw-source-logo" src="{{ t.sourceLogo }}" alt="{{ t.sourceLabel }}" title="{{ t.sourceLabel }}"></sc-if>
-                    <sc-if value="{{ !t.sourceLogo }}"><span class="sw-src">{{ t.sourceLabel }}</span></sc-if>
+                    <sc-if value="{{ !t.sourceLogo }}"><span class="{{ t.sourceTagClass }}">{{ t.sourceLabel }}</span></sc-if>
                     <div class="sw-t">{{ t.title }}</div>
                     <sc-if value="{{ t.isCached }}"><span class="ms sw-cached-mark" title="{{ L.cachedOffline }}" role="img" aria-label="{{ L.cachedOffline }}">download_done</span></sc-if>
                   </div>
-                  <div class="sw-m"><span class="sw-a">{{ t.artistDisplay }}</span></div>
+                  <div class="sw-m"><span class="sw-a">{{ t.artistDisplay }}</span><sc-if value="{{ t.resumeLabel }}"><span class="sw-resume-tag">{{ t.resumeLabel }}</span></sc-if></div>
                 </div>
                 <div class="sw-acts">
                   <button class="sw-icon-btn" onclick="{{ t.onAdd }}" aria-label="{{ t.primaryActionLabel }}" title="{{ t.primaryActionLabel }}"><span class="ms">{{ t.primaryActionIcon }}</span></button>
-                  <button class="{{ t.likeBtnClass }}" onclick="{{ t.onLike }}" aria-label="{{ L.like }}" title="{{ L.like }}"><span class="ms">favorite</span></button>
+                  <sc-if value="{{ t.showLikeBtn }}">
+                    <button class="{{ t.likeBtnClass }}" onclick="{{ t.onLike }}" aria-label="{{ L.like }}" title="{{ L.like }}"><span class="ms">favorite</span></button>
+                  </sc-if>
                 </div>
               </div>
             </sc-for>
           </div>
+        </sc-if>
+
+        <sc-if value="{{ v.showLocalDropHint }}">
+          <div class="{{ v.localDropHintClass }}">{{ L.localDropHint }}</div>
         </sc-if>
 
       </section>
@@ -891,8 +966,14 @@ label.sw-field-label { display: block; }
             <sc-if value="{{ v.playerMenuOpen }}">
               <div class="sw-menu-scrim" onclick="{{ H.closeMenu }}"></div>
               <div class="sw-menu" role="menu">
-                <button class="sw-menu-item" role="menuitem" onclick="{{ H.menuShare }}"><span class="ms">share</span><span>{{ L.share }}</span></button>
-                <button class="{{ v.exportItemClass }}" role="menuitem" onclick="{{ H.menuExport }}"><span class="ms">download</span><span><span>{{ L.download }}</span><sc-if value="{{ v.exportDisabled }}"><span class="sw-menu-hint">{{ L.downloadHint }}</span></sc-if></span></button>
+                <sc-if value="{{ v.currentIsLocal }}">
+                  <button class="sw-menu-item" role="menuitem" onclick="{{ H.localActionImportLrc }}"><span class="ms">upload</span><span>{{ L.importLrc }}</span></button>
+                  <button class="sw-menu-item" role="menuitem" onclick="{{ H.localActionPlayFromStart }}"><span class="ms">history</span><span>{{ L.playFromStart }}</span></button>
+                </sc-if>
+                <sc-if value="{{ !v.currentIsLocal }}">
+                  <button class="sw-menu-item" role="menuitem" onclick="{{ H.menuShare }}"><span class="ms">share</span><span>{{ L.share }}</span></button>
+                  <button class="{{ v.exportItemClass }}" role="menuitem" onclick="{{ H.menuExport }}"><span class="ms">download</span><span><span>{{ L.download }}</span><sc-if value="{{ v.exportDisabled }}"><span class="sw-menu-hint">{{ L.downloadHint }}</span></sc-if></span></button>
+                </sc-if>
               </div>
             </sc-if>
           </span>
@@ -929,7 +1010,7 @@ label.sw-field-label { display: block; }
                 <div class="sw-row-main">
                   <div class="sw-title-line">
                     <sc-if value="{{ item.sourceLogo }}"><img class="sw-source-logo" src="{{ item.sourceLogo }}" alt="{{ item.sourceLabel }}" title="{{ item.sourceLabel }}"></sc-if>
-                    <sc-if value="{{ !item.sourceLogo }}"><span class="sw-src">{{ item.sourceLabel }}</span></sc-if>
+                    <sc-if value="{{ !item.sourceLogo }}"><span class="{{ item.sourceTagClass }}">{{ item.sourceLabel }}</span></sc-if>
                     <div class="sw-t">{{ item.title }}</div>
                     <sc-if value="{{ item.isCached }}"><span class="ms sw-cached-mark" title="{{ L.cachedOffline }}" role="img" aria-label="{{ L.cachedOffline }}">download_done</span></sc-if>
                   </div>
@@ -966,7 +1047,7 @@ label.sw-field-label { display: block; }
         <button class="sw-ctrl sw-skip" onclick="{{ H.prev }}" disabled="{{ v.prevDisabled }}" aria-label="{{ L.prev }}" title="{{ L.prev }}"><span class="ms">skip_previous</span></button>
         <button class="sw-play-big" onclick="{{ H.togglePlay }}" disabled="{{ v.playDisabled }}" aria-label="{{ v.playLabel }}" title="{{ v.playLabel }}"><span class="{{ v.playIconClass }}">{{ v.playIcon }}</span></button>
         <button class="sw-ctrl sw-skip" onclick="{{ H.next }}" disabled="{{ v.nextDisabled }}" aria-label="{{ L.next }}" title="{{ L.next }}"><span class="ms">skip_next</span></button>
-        <button class="{{ v.likeBtnClass }}" onclick="{{ H.toggleCurrentLike }}" disabled="{{ v.playDisabled }}" aria-label="{{ L.like }}" title="{{ L.like }}"><span class="ms">favorite</span></button>
+        <button class="{{ v.likeBtnClass }}" onclick="{{ H.toggleCurrentLike }}" disabled="{{ v.likeDisabled }}" aria-label="{{ L.like }}" title="{{ L.like }}"><span class="ms">favorite</span></button>
       </div>
       <div class="sw-volume">
         <button class="{{ v.adaptiveBtnClass }}" onclick="{{ H.toggleAdaptiveVolume }}" aria-label="{{ L.autoVolume }}" title="{{ L.autoVolumeTitle }}"><span class="ms">graphic_eq</span></button>
@@ -1107,6 +1188,63 @@ label.sw-field-label { display: block; }
     </div>
   </sc-if>
 
+  <sc-if value="{{ v.releaseModalOpen }}">
+    <div class="dc-modal-overlay" onclick="{{ H.closeReleaseNotes }}">
+      <div class="dc-modal dc-scrollbar sw-release-modal" onclick="{{ H.stop }}" role="dialog" aria-label="{{ L.releaseNotesTitle }}">
+        <div class="sw-release-head">
+          <span class="sw-release-kicker">{{ v.releaseKicker }}</span>
+          <span class="sw-release-ver">{{ v.releaseVersionMeta }}</span>
+        </div>
+        <div class="sw-sheet-title">{{ L.releaseNotesTitle }}</div>
+        <div class="sw-release-list">
+          <sc-for list="{{ v.releaseItemsRender }}" as="item" hint-placeholder-count="3">
+            <div class="sw-release-item">
+              <span class="sw-idx">{{ item.indexLabel }}</span>
+              <div>
+                <div class="sw-release-item-t">{{ item.title }}</div>
+                <div class="sw-release-item-d">{{ item.desc }}</div>
+              </div>
+            </div>
+          </sc-for>
+        </div>
+        <div class="sw-sheet-foot">
+          <button class="sw-btn sw-btn-primary" onclick="{{ H.closeReleaseNotes }}">{{ L.gotIt }}</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
+  <sc-if value="{{ v.hasLocalTrackModal }}">
+    <div class="dc-modal-overlay" onclick="{{ H.closeLocalTrackModal }}">
+      <div class="dc-modal dc-scrollbar" onclick="{{ H.stop }}" role="dialog" aria-label="{{ L.localTrackActions }}">
+        <div class="sw-sheet-title">{{ v.localModalTitle }}</div>
+        <div class="sw-sheet-sub">{{ v.localModalSub }}</div>
+        <div class="sw-sheet-actions">
+          <button class="sw-sheet-action sw-press" onclick="{{ H.localActionImportLrc }}">
+            <span class="ms">upload</span>
+            <span class="sw-sheet-action-main">{{ L.importLrc }}</span>
+          </button>
+          <sc-if value="{{ v.localModalHasResume }}">
+            <button class="sw-sheet-action sw-press" onclick="{{ H.localActionPlayFromStart }}">
+              <span class="ms">history</span>
+              <span class="sw-sheet-action-main">{{ L.playFromStart }}</span>
+            </button>
+          </sc-if>
+          <button class="sw-sheet-action sw-press is-danger" onclick="{{ H.localActionRemove }}">
+            <span class="ms">delete</span>
+            <span class="sw-sheet-action-main">
+              <span>{{ L.removeLocalTrack }}</span>
+              <span class="sw-menu-hint">{{ L.removeLocalHint }}</span>
+            </span>
+          </button>
+        </div>
+        <div class="sw-sheet-foot">
+          <button class="sw-btn sw-btn-outline" onclick="{{ H.closeLocalTrackModal }}">{{ L.cancel }}</button>
+        </div>
+      </div>
+    </div>
+  </sc-if>
+
 </div>
 
 </x-dc>
@@ -1129,7 +1267,8 @@ const STRINGS = {
   disclaimer: ['本页面仅供学习交流使用，请勿用于任何商业用途', 'For learning and personal use only. Not for commercial use.'],
   likedName: ['喜欢的音乐', 'Liked Songs'],
   cachedName: ['已缓存', 'Cached'],
-  sourceNames: [{ netease: '网易云', qq: 'QQ音乐', soundcloud: 'SoundCloud' }, { netease: 'NetEase', qq: 'QQ Music', soundcloud: 'SoundCloud' }],
+  localName: ['本地音频', 'Local audio'],
+  sourceNames: [{ netease: '网易云', qq: 'QQ音乐', soundcloud: 'SoundCloud', local: '本地' }, { netease: 'NetEase', qq: 'QQ Music', soundcloud: 'SoundCloud', local: 'Local' }],
   playModes: [['列表循环', '随机播放', '单曲循环'], ['Repeat all', 'Shuffle', 'Repeat one']],
   listSep: ['、', ', '],
   songs: [n => `${n} 首`, enSongs],
@@ -1388,6 +1527,75 @@ const STRINGS = {
   trackNotCachedCachedOnly: ['已开启「只播已缓存」，这首还没缓存', 'Cached only is on, and this song isn’t cached yet'],
   trackNotCachedOffline: ['离线中，这首还没缓存，联网后才能播', 'You’re offline and this song isn’t cached. It can play once you’re online.'],
   queueNoneCached: ['播放队列里没有已缓存的歌，联网后才能切', 'Nothing in the queue is cached. Go online to skip.'],
+
+  // 本地音频与版本更新说明
+  deviceSection: ['本机', 'On this device'],
+  myPlaylistsSection: ['我的歌单', 'My playlists'],
+  addLocalFiles: ['添加文件', 'Add files'],
+  addLocalFolder: ['添加文件夹', 'Add folder'],
+  refreshLocalFolders: ['刷新文件夹', 'Refresh folders'],
+  clearLocalLibrary: ['清空本地列表', 'Clear local list'],
+  statusLocalView: [
+    (n, folders) => `${n} 首${folders ? ` · ${folders} 个文件夹` : ''} · 断网也能播`,
+    (n, folders) => `${enSongs(n)}${folders ? ` · ${folders} ${folders === 1 ? 'folder' : 'folders'}` : ''} · Available offline`,
+  ],
+  localNeedsPermissionText: [
+    '重新打开页面后需要重新授权，才能继续读取硬盘里的原文件。',
+    'Allow folder access again to keep playing files directly from your device.',
+  ],
+  reauthorizeLocal: ['重新授权', 'Allow access'],
+  emptyLocalViewTitle: ['还没有本地音频', 'No local audio yet'],
+  emptyLocalViewText: [
+    '支持 mp3、flac、m4a、wav 等常见格式，可添加音频文件或整个文件夹，同目录同名 .lrc 歌词会自动匹配。',
+    'Supports mp3, flac, m4a, wav and more. Add audio files or a folder — matching .lrc lyrics in the same folder pair automatically.',
+  ],
+  localDropHint: ['也可以把音频或 .lrc 歌词文件直接拖到这里', 'Or drop audio and .lrc lyric files here'],
+  resumeAt: [t => `听到 ${t}`, t => `Resume ${t}`],
+  localTrackActions: ['本地音频操作', 'Local audio actions'],
+  importLrc: ['导入 .lrc 歌词', 'Import .lrc lyrics'],
+  playFromStart: ['从头播放', 'Play from start'],
+  removeLocalTrack: ['移出本地列表', 'Remove from local list'],
+  removeLocalHint: ['只从列表移除，不删除设备里的原文件', 'Removes from this list only. Your original file stays on device.'],
+  whatsNew: ['更新说明', 'What’s new'],
+  releaseUpdatedBadge: ['版本已更新', 'Updated'],
+  releaseNotesTitle: ['这次更新了什么', 'What’s new'],
+  releaseNoteTitles: [
+    ['本地音频播放', '每条本地音频独立记进度', '版本更新提示'],
+    ['Local audio playback', 'Per-track resume for local audio', 'Update highlights'],
+  ],
+  releaseNoteDescs: [
+    [
+      '在「歌单 → 本机 → 本地音频」中添加本机文件或文件夹，自动读取标签、内嵌封面和同名 .lrc 歌词，与在线歌单分开管理、断网随时可播。',
+      '每首本地歌曲、播客、有声书各自记住上次播放位置，中途切歌后再回来自动接着听，也可以随时从头播放。',
+      '升级到新版本后首次打开会弹出本次变动，之后可随时在「设置 → 关于 → 更新说明」里查看。',
+    ],
+    [
+      'Add local files or folders under Playlists → On this device → Local audio with embedded tags, covers and matching .lrc lyrics, kept cleanly separate from online playlists.',
+      'Every local track, podcast and audiobook remembers its own resume position even after switching to other tracks, with a quick play-from-start option.',
+      'Upgraded users see a one-time summary on first launch, and anyone can revisit it anytime in Settings → About → What’s new.',
+    ],
+  ],
+  localImporting: ['正在导入本地音频…', 'Importing local audio…'],
+  localImported: [n => `已添加 ${n} 首本地音频`, n => `Added ${enSongs(n)} to Local audio`],
+  localImportUpdated: [(added, updated) => `已添加 ${added} 首，更新 ${updated} 首`, (added, updated) => `Added ${added}, updated ${updated}`],
+  localNoAudioFound: ['没有识别到支持的音频文件', 'No supported audio files found'],
+  localLrcMatched: [n => `已为 ${n} 首本地音频匹配歌词`, n => `Matched lyrics for ${enSongs(n)}`],
+  localLrcImported: ['已导入本地歌词', 'Lyrics imported'],
+  localLrcFailed: ['歌词文件读取失败，请确认是有效的 .lrc 文件', 'Couldn’t read this .lrc file'],
+  localPermissionGranted: ['已恢复本地文件访问权限', 'Local file access restored'],
+  localPermissionDenied: ['未获得本地文件访问权限，暂时无法读取原文件', 'Permission not granted. Couldn’t read the original file.'],
+  localFileMissing: ['找不到本地文件，可能已被移动或删除', 'Original file not found. It may have been moved or deleted.'],
+  localStorageQuota: ['浏览器本地存储空间不足，大文件建议使用电脑 Chrome/Edge 或安卓 APK', 'Browser storage is full. For large files, try desktop Chrome/Edge or the Android APK.'],
+  localFolderRefreshed: [
+    (added, missing) => `已刷新文件夹：新增 ${added} 首${missing ? `，${missing} 首原文件已不在` : ''}`,
+    (added, missing) => `Folders refreshed: ${added} added${missing ? `, ${missing} missing` : ''}`,
+  ],
+  localTrackRemoved: ['已移出本地列表（原文件未删除）', 'Removed from Local audio (original file kept)'],
+  confirmClearLocal: ['确定清空本地音频列表？这只会清除列表记录，不会删除设备里的原文件。', 'Clear the Local audio list? This only clears the list and keeps your original files.'],
+  localCleared: ['已清空本地音频列表', 'Local audio list cleared'],
+  localResumedToast: [t => `已从 ${t} 继续播放`, t => `Resumed from ${t}`],
+  localPlayFailed: ['这段本地音频无法解码播放', 'Couldn’t play this local audio file'],
+  localFallbackCopyNotice: ['当前浏览器已将所选音频存入本地空间，下次打开可直接播', 'Saved a local copy in this browser so it stays playable next time'],
 };
 
 function loadLang() {
@@ -1438,13 +1646,45 @@ function playModeLabel(mode) { return tr('playModes')[mode] || ''; }
 // 另外 src/api/index.js 里 searchAll 的默认 sources 也同步去掉了 soundcloud。
 const SEARCH_SOURCES = ['netease', 'qq'];
 
-// 歌单列表里「已缓存」那一项的 id。它不是真歌单，不进持久化的 playlists；起个不会和 'liked' / 'pl_…' 撞的名字
+// 歌单列表里「已缓存」「本地音乐」两项的内置 id，不进持久化的 playlists
 const CACHED_VIEW_ID = '__cached';
+const LOCAL_VIEW_ID = '__local';
 
-// 歌单显示的名字：内置的「喜欢的音乐」「已缓存」跟着界面语言，用户自己起的名字原样显示
+// 当前版本更新说明（网页版与 APK 共用；APK 还会拼上原生构建版本号）
+const APP_RELEASE = { id: '1.1.0', version: '1.1.0', date: '2026-11' };
+const RELEASE_SEEN_STORAGE_KEY = 'listening-seen-release-v1';
+const EXISTING_USER_KEYS = [
+  'listening-player-library-v1',
+  'listening-player-theme-v1',
+  'listening-player-lang-v1',
+  'listening-player-search-history-v1',
+  'listening-cache-cap-mb-v1',
+  'listening-offline-only-v1',
+  'listening-recommendations-v1',
+];
+
+function shouldShowReleaseNotesOnStart() {
+  try {
+    const seen = localStorage.getItem(RELEASE_SEEN_STORAGE_KEY);
+    if (seen) return seen !== APP_RELEASE.id;
+    const isExistingUser = EXISTING_USER_KEYS.some(k => localStorage.getItem(k) !== null);
+    if (isExistingUser) return true;
+    localStorage.setItem(RELEASE_SEEN_STORAGE_KEY, APP_RELEASE.id);
+    return false;
+  } catch (e) {
+    return false;
+  }
+}
+
+function markReleaseSeen() {
+  try { localStorage.setItem(RELEASE_SEEN_STORAGE_KEY, APP_RELEASE.id); } catch (e) { /* 存不下时不影响主功能 */ }
+}
+
+// 歌单显示的名字：内置的「喜欢的音乐」「已缓存」「本地音乐」跟着界面语言，用户自己起的名字原样显示
 function playlistLabel(p) {
   if (p.id === 'liked') return tr('likedName');
   if (p.id === CACHED_VIEW_ID) return tr('cachedName');
+  if (p.id === LOCAL_VIEW_ID) return tr('localName');
   return p.name;
 }
 
@@ -2140,10 +2380,11 @@ function exportTupleToTrack(arr) {
 }
 
 function encodePlaylistExportV1(name, tracks) {
+  const onlineTracks = (tracks || []).filter(t => t && t.source !== 'local');
   const payload = {
     v: 1,
     name,
-    tracks: tracks.map(t => ({
+    tracks: onlineTracks.map(t => ({
       source: t.source,
       songid: String(t.source === 'qq' ? (t.qqId || t.songMid || t.songid) : t.songid),
       title: t.title || '',
@@ -2156,16 +2397,17 @@ function encodePlaylistExportV1(name, tracks) {
 }
 
 async function encodePlaylistExport(name, tracks) {
+  const onlineTracks = (tracks || []).filter(t => t && t.source !== 'local');
   if (typeof CompressionStream !== 'undefined') {
     try {
-      const payload = { v: 2, name, tracks: tracks.map(trackToExportTuple) };
+      const payload = { v: 2, name, tracks: onlineTracks.map(trackToExportTuple) };
       const compressed = await compressToBytes(JSON.stringify(payload));
       return EXPORT_PREFIX_V2 + bytesToBase64(compressed);
     } catch (e) {
       console.error('playlist export compress error, falling back to v1 format:', e);
     }
   }
-  return encodePlaylistExportV1(name, tracks);
+  return encodePlaylistExportV1(name, onlineTracks);
 }
 
 async function decodePlaylistExport(str) {
@@ -2205,7 +2447,8 @@ function loadPersistedLibrary() {
 function savePersistedLibrary(s) {
   try {
     const { playlists, liked, likedOrder, queue, playOrder, currentId, currentTime, volume, adaptiveVolume, playMode } = s;
-    localStorage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify({ playlists, liked, likedOrder, queue, playOrder, currentId, currentTime, volume, adaptiveVolume, playMode }));
+    const cleanQueue = queue.map(t => (t && t.source === 'local' && typeof t.cover === 'string' && t.cover.startsWith('blob:')) ? { ...t, cover: null } : t);
+    localStorage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify({ playlists, liked, likedOrder, queue: cleanQueue, playOrder, currentId, currentTime, volume, adaptiveVolume, playMode }));
   } catch (e) {
     console.warn('保存本地歌单数据失败:', e);
   }
@@ -2516,6 +2759,10 @@ class Component extends DCLogic {
       cacheRev: 0, cachedCount: 0, cachedBytes: 0,
       batchCache: null,
       localSearch: false,
+      // 本地音频 UI 状态与版本更新提示弹窗状态
+      localTrackIds: [], localFolderCount: 0, localNeedsPermission: false, localTrackMenuId: null, localDragging: false,
+      localResumeMap: window.ListeningLocalAudio ? window.ListeningLocalAudio.loadLocalProgressMap() : {},
+      releaseModalOpen: false, releaseModalManual: false,
       // APK 专属：App 版本号（检查更新 / 设置页里显示）、发现的新版本 { tag }
       appVersion: '', updateInfo: null,
       // 电脑专属：宽屏歌词栏显不显示（跟着 LYRICS_COL_QUERY）、迷你播放器开没开
@@ -2554,6 +2801,10 @@ class Component extends DCLogic {
     document.removeEventListener('scroll', this._onMetadataView, true);
     document.removeEventListener('transitionend', this._onMetadataView, true);
     window.removeEventListener('resize', this._onMetadataView);
+    if (this._localCoverUrls) {
+      for (const u of this._localCoverUrls.values()) { try { URL.revokeObjectURL(u); } catch (e) {} }
+      this._localCoverUrls.clear();
+    }
     if (this._audio) {
       this._audio.removeEventListener('timeupdate', this._onTimeUpdate);
       this._audio.removeEventListener('ended', this._onEnded);
@@ -2669,7 +2920,10 @@ class Component extends DCLogic {
     // 播放进度（currentTime）随 timeupdate 高频变化，不逐帧写 localStorage，改为定期落盘
     clearInterval(this._progressSaveTimer);
     this._progressSaveTimer = setInterval(() => {
-      if (this.state.playing) this.persist();
+      if (this.state.playing) {
+        this.saveCurrentLocalProgress();
+        this.persist();
+      }
     }, 5000);
     // 歌词居中要用可视区的真实高度（手机全屏播放页在不同机型/横竖屏下不是固定 300px），
     // 挂载后量一次，横竖屏切换/软键盘收起等触发的 resize 再量一次；量不到就让 renderVals 用兜底值
@@ -2686,6 +2940,9 @@ class Component extends DCLogic {
     }, 0);
     this.syncThemeChrome();
     this.syncLangChrome();
+    // 必须在 initRecommendations() 之前检查：推荐引擎冷启动会立刻写入 listening-recommendations-v1，
+    // 若在它之后检查，全新用户首访会被误判为老用户升级
+    if (shouldShowReleaseNotesOnStart()) this.patch({ releaseModalOpen: true, releaseModalManual: false });
     this.initTrackMetadata();
     this.initRecommendations();
     // 诊断记录：前后台切换、页面被系统冻结 / 恢复、网络断开 / 恢复——后台切歌卡住时拿这些时间点对照
@@ -2693,6 +2950,7 @@ class Component extends DCLogic {
       const visible = document.visibilityState === 'visible';
       diagLog(visible ? '回到前台' : '切到后台', { 在播: this.state.playing ? '是' : '否' });
       this.flushListening();
+      if (!visible) this.saveCurrentLocalProgress();
       if (visible) void this.syncOnlineStatus().then(changed => {
         if (!changed && !this._recommendationsDisposed) void this._recommendationEngine?.start();
       });
@@ -2718,6 +2976,8 @@ class Component extends DCLogic {
     window.addEventListener('listening:cache-changed', this._onCacheChanged);
     // 记下第一次读完的时刻：从桌面挂件打开 App 时，挂件上的键要等它读完再执行（见 initNativeShell）
     this._startupCacheRead = this.refreshCacheIndex().catch(e => console.warn('cache index read failed:', e));
+    // 本地音频库：启动时从独立 IndexedDB 恢复元数据、封面与句柄权限状态
+    this._startupLocalRead = this.loadLocalLibrary().catch(e => console.warn('local library read failed:', e));
     // 申请"持久化存储"：浏览器磁盘紧张时，没申请过的站点数据可能被整体清掉（缓存的歌一夜之间全没了）。
     // 浏览器不一定批（WebView 里多半直接拒），批不批都不影响别的功能
     try {
@@ -3338,7 +3598,12 @@ class Component extends DCLogic {
         }
       }
     };
-    this._onEnded = () => { this.finishListening(); this.syncMediaSessionPosition(true); this.handleTrackEnd(); };
+    this._onEnded = () => {
+      this.finishListening();
+      this.clearCurrentLocalProgress();
+      this.syncMediaSessionPosition(true);
+      this.handleTrackEnd();
+    };
     this._onPlay = () => {
       this.setState({ playing: true });
       mediaSessionBridge.setPlaybackState('playing');
@@ -3358,6 +3623,7 @@ class Component extends DCLogic {
       // 点暂停）此时 a.ended 一定是 false，不受影响。
       if (a.ended) return;
       this.flushListening();
+      this.saveCurrentLocalProgress();
       this.setState({ playing: false });
       mediaSessionBridge.setPlaybackState('paused');
       this.syncMediaSessionPosition(true);
@@ -3377,7 +3643,7 @@ class Component extends DCLogic {
       // 被一次不完整的后台下载静默覆盖了（截断的 blob），而不是这首歌真的变短了。删掉这份坏缓存，
       // 强制走联网重新拉取，避免往后一直命中同一份被腰斩的缓存。每首歌只自动重试一次
       // （跟 handlePlaybackFailure 共享 _playRetriedForId，避免反复触发）
-      if (track && this._playingFromCache && track.duration > 0
+      if (track && track.source !== 'local' && this._playingFromCache && track.duration > 0
           && dur < track.duration * 0.7 && (track.duration - dur) > 15
           && this._playRetriedForId !== track.id) {
         this._playRetriedForId = track.id;
@@ -3390,13 +3656,18 @@ class Component extends DCLogic {
         this.loadAndPlay(track, 0);
         return;
       }
+      const prevDur = track ? (track.duration || 0) : 0;
       this.patch(s => {
         const t = s.queue.find(t2 => t2.id === s.currentId);
         if (t) t.duration = dur;
         return { currentTime: a.currentTime };
       });
-      // 真实时长补写进缓存元数据：离线列表里显示得出时长，也是"缓存被截断"检测的基准
-      if (track && this._playingFromCache) this.syncCacheMeta(track);
+      // 真实时长补写进缓存元数据或本地音频库
+      if (track && track.source === 'local' && window.ListeningLocalAudio && (!prevDur || Math.abs(prevDur - dur) > 1)) {
+        window.ListeningLocalAudio.store.updateTrackMeta(track.songid, { duration: dur }).catch(() => {});
+      } else if (track && this._playingFromCache) {
+        this.syncCacheMeta(track);
+      }
       this.syncMediaSessionPosition(true);
     };
 
@@ -3556,13 +3827,21 @@ class Component extends DCLogic {
   }
 
   // 打开歌单详情（歌单页里的一行）。不碰 rightPanel：队列在播放栏里，看歌单时不该把它关掉
-  selectPlaylist(id) { this.patch({ page: 'library', viewingPlaylistId: id, openMenu: null }); }
+  selectPlaylist(id) {
+    this.patch({ page: 'library', viewingPlaylistId: id, openMenu: null });
+    if (id === LOCAL_VIEW_ID && window.ListeningLocalAudio) {
+      window.ListeningLocalAudio.store.checkAnyPermissionNeeded()
+        .then(needs => { if (this.state.localNeedsPermission !== needs) this.patch({ localNeedsPermission: needs }); })
+        .catch(() => {});
+    }
+  }
   backFromPlaylist() { this.patch({ viewingPlaylistId: null, openMenu: null }); }
   removeFromPlaylist(trackId) {
     const pid = this.state.viewingPlaylistId;
     if (!pid) return;
     if (pid === 'liked') { this.toggleLike(trackId); return; }
     if (pid === CACHED_VIEW_ID) { this.deleteCachedTrack(this.state.queue.find(t => t.id === trackId)); return; }
+    if (pid === LOCAL_VIEW_ID) { this.removeLocalTrack(trackId); return; }
     this.patch(s => ({ playlists: s.playlists.map(p => p.id === pid ? { ...p, trackIds: (p.trackIds || []).filter(id => id !== trackId) } : p) }));
     this.persist();
     this.showToast(tr('removedFromPlaylist'));
@@ -3719,7 +3998,7 @@ class Component extends DCLogic {
   }
 
   isPlayable(t, s = this.state) {
-    return !!t && (!this.isOfflineMode(s) || this.isTrackCached(t));
+    return !!t && (t.source === 'local' || !this.isOfflineMode(s) || this.isTrackCached(t));
   }
 
   isPlayableId(id, s = this.state) {
@@ -3765,6 +4044,597 @@ class Component extends DCLogic {
   toggleMenu(name) { this.patch(s => ({ openMenu: s.openMenu === name ? null : name })); }
   closeMenu() { this.patch({ openMenu: null }); }
 
+  openReleaseNotes() { this.patch({ releaseModalOpen: true, releaseModalManual: true }); }
+  closeReleaseNotes() { markReleaseSeen(); this.patch({ releaseModalOpen: false }); }
+  openLocalTrackModal(id) { this.patch({ localTrackMenuId: id, openMenu: null }); }
+  closeLocalTrackModal() { this.patch({ localTrackMenuId: null }); }
+
+  // ====================== 本地音频管理与每条独立续播 ======================
+  localTrackKey(track) {
+    return track && track.source === 'local' ? String(track.songid || '') : '';
+  }
+
+  getLocalResumeSeconds(track) {
+    const key = this.localTrackKey(track);
+    if (!key) return 0;
+    const map = this.state.localResumeMap || {};
+    const sec = Number(map[key]) || 0;
+    const LA = window.ListeningLocalAudio;
+    return LA ? LA.computeSavedResume(sec, track.duration || 0) : sec;
+  }
+
+  saveCurrentLocalProgress(explicitSec) {
+    const LA = window.ListeningLocalAudio;
+    if (!LA) return;
+    const s = this.state;
+    const track = s.queue.find(t => t.id === s.currentId);
+    if (!track || track.source !== 'local' || !track.songid) return;
+    const a = this._audio;
+    const sec = explicitSec !== undefined ? explicitSec : (a && isFinite(a.currentTime) ? a.currentTime : s.currentTime);
+    const dur = (a && isFinite(a.duration) && a.duration > 0) ? a.duration : (track.duration || 0);
+    const nextMap = LA.saveLocalProgress(track.songid, sec, dur);
+    this.patch({ localResumeMap: nextMap });
+  }
+
+  clearCurrentLocalProgress() {
+    const LA = window.ListeningLocalAudio;
+    if (!LA) return;
+    const s = this.state;
+    const track = s.queue.find(t => t.id === s.currentId);
+    if (!track || track.source !== 'local' || !track.songid) return;
+    const nextMap = LA.clearLocalProgress(track.songid);
+    this.patch({ localResumeMap: nextMap });
+  }
+
+  async loadLocalLibrary() {
+    const LA = window.ListeningLocalAudio;
+    if (!LA) return;
+    const [records, folders] = await Promise.all([LA.store.listTracks(), LA.store.listFolders()]);
+    const needsPerm = await LA.store.checkAnyPermissionNeeded();
+    if (!this._localCoverUrls) this._localCoverUrls = new Map();
+    const keepIds = new Set(records.map(r => r.localId));
+    for (const [k, url] of [...this._localCoverUrls.entries()]) {
+      if (!keepIds.has(k)) {
+        try { URL.revokeObjectURL(url); } catch (e) {}
+        this._localCoverUrls.delete(k);
+      }
+    }
+    const existingByLocalId = new Map();
+    for (const t of this.state.queue) {
+      if (t && t.source === 'local' && t.songid) existingByLocalId.set(String(t.songid), t);
+    }
+    const localIds = [];
+    const addedToQueue = [];
+    for (const rec of records) {
+      let coverUrl = this._localCoverUrls.get(rec.localId) || null;
+      if (rec.coverBlob && !coverUrl) {
+        coverUrl = URL.createObjectURL(rec.coverBlob);
+        this._localCoverUrls.set(rec.localId, coverUrl);
+      } else if (!rec.coverBlob && coverUrl) {
+        try { URL.revokeObjectURL(coverUrl); } catch (e) {}
+        this._localCoverUrls.delete(rec.localId);
+        coverUrl = null;
+      }
+      const prev = existingByLocalId.get(rec.localId);
+      if (prev) {
+        prev.title = rec.title || prev.title;
+        prev.artist = rec.artist || '';
+        prev.album = rec.album || '';
+        prev.duration = rec.duration || prev.duration || 0;
+        prev.lrc = rec.lrc || null;
+        prev.cover = coverUrl;
+        prev.localFileName = rec.fileName || prev.localFileName || '';
+        prev.localFolderId = rec.folderId || null;
+        prev.storageMode = rec.storageMode || 'blob';
+        localIds.push(prev.id);
+      } else {
+        const track = normalizeTrack({
+          uid: `local-${rec.localId}`,
+          source: 'local',
+          songid: rec.localId,
+          title: rec.title || rec.fileName || 'Untitled',
+          artist: rec.artist || '',
+          album: rec.album || '',
+          cover: coverUrl,
+          duration: rec.duration || 0,
+          lrc: rec.lrc || null,
+          audioUrl: null,
+          detailsLoaded: true,
+          localFileName: rec.fileName || '',
+          localFolderId: rec.folderId || null,
+          storageMode: rec.storageMode || 'blob',
+        });
+        addedToQueue.push(track);
+        localIds.push(track.id);
+      }
+    }
+    const resumeMap = LA.loadLocalProgressMap();
+    const cleanedResume = {};
+    let resumeDirty = false;
+    for (const [k, v] of Object.entries(resumeMap)) {
+      if (keepIds.has(k)) cleanedResume[k] = v;
+      else resumeDirty = true;
+    }
+    if (resumeDirty) {
+      try { localStorage.setItem(LA.LOCAL_PROGRESS_KEY, JSON.stringify(cleanedResume)); } catch (e) {}
+    }
+    this.patch(s => {
+      // 保留仍存在于本地库里的本地曲目 + 全部在线曲目
+      const keptQueue = s.queue.filter(t => t.source !== 'local' || keepIds.has(String(t.songid || '')));
+      return {
+        queue: [...keptQueue, ...addedToQueue],
+        localTrackIds: localIds,
+        localFolderCount: folders.length,
+        localNeedsPermission: needsPerm,
+        localResumeMap: cleanedResume,
+      };
+    });
+  }
+
+  openHiddenFilePicker({ accept, multiple = false }) {
+    return new Promise((resolve) => {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = accept || '';
+      input.multiple = !!multiple;
+      input.style.display = 'none';
+      let settled = false;
+      const done = (files) => {
+        if (settled) return;
+        settled = true;
+        input.remove();
+        resolve(files || []);
+      };
+      input.addEventListener('change', () => done(Array.from(input.files || [])));
+      input.addEventListener('cancel', () => done([]));
+      document.body.appendChild(input);
+      input.click();
+    });
+  }
+
+  async pickLocalFiles() {
+    const LA = window.ListeningLocalAudio;
+    if (!LA) return;
+    this.closeMenu();
+    if (!IS_NATIVE && typeof window.showOpenFilePicker === 'function') {
+      try {
+        const handles = await window.showOpenFilePicker({
+          multiple: true,
+          types: [{
+            description: 'Audio & LRC',
+            accept: {
+              'audio/*': ['.mp3', '.flac', '.m4a', '.aac', '.wav', '.ogg', '.opus', '.webm'],
+              'text/plain': ['.lrc'],
+            },
+          }],
+        });
+        const audioEntries = [];
+        const lrcByStem = new Map();
+        for (const h of handles) {
+          if (LA.isLrcFile(h.name)) lrcByStem.set(`::${LA.fileBaseKey(h.name)}`, h);
+          else if (LA.isAudioFile(h.name, '')) audioEntries.push({ handle: h, name: h.name, relDir: '', relPath: h.name });
+        }
+        if (!audioEntries.length && lrcByStem.size) {
+          await this.matchStandaloneLrcHandles(lrcByStem);
+          return;
+        }
+        if (!audioEntries.length) { this.showToast(tr('localNoAudioFound')); return; }
+        await this.importLocalHandles(audioEntries, lrcByStem, { folderId: null });
+        return;
+      } catch (e) {
+        if (e && e.name === 'AbortError') return;
+        console.warn('showOpenFilePicker failed, falling back to input:', e);
+      }
+    }
+    const files = await this.openHiddenFilePicker({
+      accept: 'audio/*,.mp3,.flac,.m4a,.aac,.wav,.ogg,.opus,.webm,.lrc',
+      multiple: true,
+    });
+    if (!files.length) return;
+    await this.importLocalBlobFiles(files, { notifyCopy: !IS_NATIVE });
+  }
+
+  async pickLocalFolder() {
+    const LA = window.ListeningLocalAudio;
+    if (!LA) return;
+    this.closeMenu();
+    if (typeof window.showDirectoryPicker !== 'function') {
+      this.pickLocalFiles();
+      return;
+    }
+    let dirHandle;
+    try {
+      dirHandle = await window.showDirectoryPicker({ mode: 'read' });
+    } catch (e) {
+      if (e && e.name === 'AbortError') return;
+      console.warn('showDirectoryPicker failed:', e);
+      return;
+    }
+    this.showToast(tr('localImporting'));
+    const existingFolders = await LA.store.listFolders();
+    let folderId = null;
+    for (const f of existingFolders) {
+      if (f.dirHandle && typeof f.dirHandle.isSameEntry === 'function') {
+        try { if (await f.dirHandle.isSameEntry(dirHandle)) { folderId = f.folderId; break; } } catch (e) {}
+      }
+    }
+    if (!folderId) folderId = 'fld_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+    await LA.store.putFolder({ folderId, name: dirHandle.name, dirHandle, addedAt: Date.now() });
+    const { audioFiles, lrcByDirAndStem } = await LA.scanDirectoryHandle(dirHandle);
+    if (!audioFiles.length) {
+      await this.loadLocalLibrary();
+      this.showToast(tr('localNoAudioFound'));
+      return;
+    }
+    await this.importLocalHandles(audioFiles, lrcByDirAndStem, { folderId });
+  }
+
+  async matchStandaloneLrcFiles(lrcFiles) {
+    const LA = window.ListeningLocalAudio;
+    const existing = await LA.store.listTracks();
+    const byStem = new Map();
+    for (const r of existing) {
+      const s1 = LA.fileBaseKey(r.fileName || '');
+      const s2 = String(r.title || '').trim().toLowerCase();
+      if (s1) byStem.set(s1, r);
+      if (s2 && !byStem.has(s2)) byStem.set(s2, r);
+    }
+    let matched = 0;
+    for (const file of lrcFiles) {
+      const rec = byStem.get(LA.fileBaseKey(file.name));
+      if (!rec) continue;
+      const text = LA.decodeLrcBytes(await file.arrayBuffer());
+      if (!text.trim()) continue;
+      await LA.store.updateTrackMeta(rec.localId, { lrc: text });
+      matched++;
+    }
+    await this.loadLocalLibrary();
+    this.syncCurrentLocalLyrics();
+    this.showToast(matched ? tr('localLrcMatched', matched) : tr('localNoAudioFound'));
+  }
+
+  async matchStandaloneLrcHandles(lrcByStem) {
+    const files = [];
+    for (const h of lrcByStem.values()) {
+      try { files.push(await h.getFile()); } catch (e) {}
+    }
+    await this.matchStandaloneLrcFiles(files);
+  }
+
+  syncCurrentLocalLyrics() {
+    const cur = this.state.queue.find(t => t.id === this.state.currentId);
+    if (cur && cur.source === 'local' && cur.lrc) {
+      this.parseAndSetLyrics(cur.lrc, cur.id);
+    }
+  }
+
+  async importLocalHandles(entries, lrcByDirAndStem, { folderId = null, silent = false } = {}) {
+    const LA = window.ListeningLocalAudio;
+    if (!silent) this.showToast(tr('localImporting'));
+    const existing = await LA.store.listTracks();
+    const bySig = new Map(existing.map(r => [r.signature, r]));
+    const toSave = [];
+    let added = 0;
+    let updated = 0;
+    const baseTime = Date.now();
+
+    for (let i = 0; i < entries.length; i++) {
+      const item = entries[i];
+      let file;
+      try { file = await item.handle.getFile(); } catch (e) { continue; }
+      const sig = LA.makeLocalSignature(file.name, file.size, file.lastModified, item.relPath);
+      const prev = bySig.get(sig);
+      const tags = await LA.parseAudioFile(file, file.name);
+      let lrc = tags.lrc || (prev && prev.lrc) || null;
+      const lrcHandle = lrcByDirAndStem.get(`${item.relDir || ''}::${LA.fileBaseKey(file.name)}`);
+      if (lrcHandle) {
+        try {
+          const lf = await lrcHandle.getFile();
+          const decoded = LA.decodeLrcBytes(await lf.arrayBuffer());
+          if (decoded.trim()) lrc = decoded;
+        } catch (e) {}
+      }
+      const localId = prev ? prev.localId : ('loc_' + baseTime + '_' + i + '_' + Math.random().toString(36).slice(2, 6));
+      if (prev) updated++; else added++;
+      toSave.push({
+        localId,
+        signature: sig,
+        storageMode: 'handle',
+        fileHandle: item.handle,
+        folderId: folderId || (prev && prev.folderId) || null,
+        relPath: item.relPath || file.name,
+        fileName: file.name,
+        fileSize: file.size || 0,
+        lastModified: file.lastModified || 0,
+        title: tags.title,
+        artist: tags.artist,
+        album: tags.album,
+        duration: tags.duration || (prev && prev.duration) || 0,
+        lrc,
+        coverBlob: tags.coverBlob || (prev && prev.coverBlob) || null,
+        addedAt: prev ? prev.addedAt : (baseTime + (entries.length - i)),
+      });
+    }
+    if (toSave.length) {
+      await LA.store.putTracks(toSave);
+    }
+    await this.loadLocalLibrary();
+    this.syncCurrentLocalLyrics();
+    if (!silent) {
+      if (added > 0 && updated > 0) this.showToast(tr('localImportUpdated', added, updated));
+      else if (added > 0) this.showToast(tr('localImported', added));
+      else if (updated > 0) this.showToast(tr('localImportUpdated', 0, updated));
+      else this.showToast(tr('localNoAudioFound'));
+    }
+    return { added, updated };
+  }
+
+  async importLocalBlobFiles(files, { notifyCopy = false } = {}) {
+    const LA = window.ListeningLocalAudio;
+    const audioFiles = [];
+    const lrcFiles = [];
+    const lrcByStem = new Map();
+    for (const f of files) {
+      if (LA.isLrcFile(f.name)) {
+        lrcFiles.push(f);
+        lrcByStem.set(LA.fileBaseKey(f.name), f);
+      } else if (LA.isAudioFile(f.name, f.type)) {
+        audioFiles.push(f);
+      }
+    }
+    if (!audioFiles.length && lrcFiles.length) {
+      await this.matchStandaloneLrcFiles(lrcFiles);
+      return;
+    }
+    if (!audioFiles.length) {
+      this.showToast(tr('localNoAudioFound'));
+      return;
+    }
+    this.showToast(tr('localImporting'));
+    const existing = await LA.store.listTracks();
+    const bySig = new Map(existing.map(r => [r.signature, r]));
+    const toSave = [];
+    let added = 0;
+    let updated = 0;
+    const baseTime = Date.now();
+
+    for (let i = 0; i < audioFiles.length; i++) {
+      const file = audioFiles[i];
+      const sig = LA.makeLocalSignature(file.name, file.size, file.lastModified, file.webkitRelativePath || file.name);
+      const prev = bySig.get(sig);
+      const tags = await LA.parseAudioFile(file, file.name);
+      let lrc = tags.lrc || (prev && prev.lrc) || null;
+      const lrcFile = lrcByStem.get(LA.fileBaseKey(file.name));
+      if (lrcFile) {
+        try {
+          const decoded = LA.decodeLrcBytes(await lrcFile.arrayBuffer());
+          if (decoded.trim()) lrc = decoded;
+        } catch (e) {}
+      }
+      const localId = prev ? prev.localId : ('loc_' + baseTime + '_' + i + '_' + Math.random().toString(36).slice(2, 6));
+      if (prev) updated++; else added++;
+      toSave.push({
+        localId,
+        signature: sig,
+        storageMode: 'blob',
+        blob: file,
+        folderId: null,
+        relPath: file.webkitRelativePath || file.name,
+        fileName: file.name,
+        fileSize: file.size || 0,
+        lastModified: file.lastModified || 0,
+        title: tags.title,
+        artist: tags.artist,
+        album: tags.album,
+        duration: tags.duration || (prev && prev.duration) || 0,
+        lrc,
+        coverBlob: tags.coverBlob || (prev && prev.coverBlob) || null,
+        addedAt: prev ? prev.addedAt : (baseTime + (audioFiles.length - i)),
+      });
+    }
+    try {
+      await LA.store.putTracks(toSave);
+    } catch (e) {
+      console.warn('local blob write failed:', e);
+      this.showToast(tr('localStorageQuota'));
+      return;
+    }
+    await this.loadLocalLibrary();
+    this.syncCurrentLocalLyrics();
+    if (notifyCopy && added > 0 && typeof window.showOpenFilePicker !== 'function') {
+      this.showToast(tr('localFallbackCopyNotice'));
+    } else if (added > 0 && updated > 0) {
+      this.showToast(tr('localImportUpdated', added, updated));
+    } else if (added > 0) {
+      this.showToast(tr('localImported', added));
+    } else {
+      this.showToast(tr('localImportUpdated', 0, updated));
+    }
+  }
+
+  async refreshLocalFolders() {
+    const LA = window.ListeningLocalAudio;
+    if (!LA) return;
+    this.closeMenu();
+    const folders = await LA.store.listFolders();
+    if (!folders.length) return;
+    let totalAdded = 0;
+    let totalMissing = 0;
+    const existingTracks = await LA.store.listTracks();
+    for (const folder of folders) {
+      if (!folder.dirHandle) continue;
+      if (typeof folder.dirHandle.queryPermission === 'function') {
+        let p = await folder.dirHandle.queryPermission({ mode: 'read' });
+        if (p !== 'granted' && typeof folder.dirHandle.requestPermission === 'function') {
+          try { p = await folder.dirHandle.requestPermission({ mode: 'read' }); } catch (e) { p = 'denied'; }
+        }
+        if (p !== 'granted') {
+          this.patch({ localNeedsPermission: true });
+          this.showToast(tr('localPermissionDenied'));
+          return;
+        }
+      }
+      const { audioFiles, lrcByDirAndStem } = await LA.scanDirectoryHandle(folder.dirHandle);
+      const foundRelPaths = new Set(audioFiles.map(a => a.relPath));
+      for (const rec of existingTracks) {
+        if (rec.folderId === folder.folderId && !foundRelPaths.has(rec.relPath)) totalMissing++;
+      }
+      if (audioFiles.length) {
+        const res = await this.importLocalHandles(audioFiles, lrcByDirAndStem, { folderId: folder.folderId, silent: true });
+        totalAdded += res.added;
+      }
+    }
+    await this.loadLocalLibrary();
+    this.showToast(tr('localFolderRefreshed', totalAdded, totalMissing));
+  }
+
+  async reauthorizeLocal() {
+    const LA = window.ListeningLocalAudio;
+    if (!LA) return;
+    const granted = await LA.store.requestAllPermissions();
+    this.patch({ localNeedsPermission: !granted });
+    this.showToast(tr(granted ? 'localPermissionGranted' : 'localPermissionDenied'));
+  }
+
+  onLocalDragOver(e) {
+    if (this.state.page !== 'library' || this.state.viewingPlaylistId !== LOCAL_VIEW_ID) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+    if (!this.state.localDragging) this.patch({ localDragging: true });
+  }
+
+  onLocalDragLeave(e) {
+    if (this.state.localDragging && (!e.currentTarget || !e.currentTarget.contains(e.relatedTarget))) {
+      this.patch({ localDragging: false });
+    }
+  }
+
+  async onLocalDrop(e) {
+    if (this.state.page !== 'library' || this.state.viewingPlaylistId !== LOCAL_VIEW_ID) return;
+    e.preventDefault();
+    this.patch({ localDragging: false });
+    const LA = window.ListeningLocalAudio;
+    if (!LA || !e.dataTransfer) return;
+
+    const items = Array.from(e.dataTransfer.items || []);
+    const canHandles = !IS_NATIVE && items.some(it => typeof it.getAsFileSystemHandle === 'function');
+    if (canHandles) {
+      const handles = [];
+      for (const it of items) {
+        if (it.kind !== 'file' || typeof it.getAsFileSystemHandle !== 'function') continue;
+        try {
+          const h = await it.getAsFileSystemHandle();
+          if (h) handles.push(h);
+        } catch (err) {}
+      }
+      if (handles.length) {
+        const audioEntries = [];
+        const lrcByKey = new Map();
+        for (const h of handles) {
+          if (h.kind === 'directory') {
+            const folderId = 'fld_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+            await LA.store.putFolder({ folderId, name: h.name, dirHandle: h, addedAt: Date.now() });
+            const scanned = await LA.scanDirectoryHandle(h);
+            if (scanned.audioFiles.length) {
+              await this.importLocalHandles(scanned.audioFiles, scanned.lrcByDirAndStem, { folderId });
+            }
+          } else if (h.kind === 'file') {
+            if (LA.isLrcFile(h.name)) lrcByKey.set(`::${LA.fileBaseKey(h.name)}`, h);
+            else if (LA.isAudioFile(h.name, '')) audioEntries.push({ handle: h, name: h.name, relDir: '', relPath: h.name });
+          }
+        }
+        if (audioEntries.length) await this.importLocalHandles(audioEntries, lrcByKey, { folderId: null });
+        else if (lrcByKey.size) await this.matchStandaloneLrcHandles(lrcByKey);
+        return;
+      }
+    }
+
+    const files = Array.from(e.dataTransfer.files || []);
+    if (files.length) await this.importLocalBlobFiles(files, { notifyCopy: !IS_NATIVE });
+  }
+
+  async importLrcForTrack(trackId) {
+    const LA = window.ListeningLocalAudio;
+    if (!LA) return;
+    this.closeMenu();
+    this.closeLocalTrackModal();
+    const track = this.state.queue.find(t => t.id === trackId && t.source === 'local');
+    if (!track || !track.songid) return;
+    const files = await this.openHiddenFilePicker({ accept: '.lrc,text/plain', multiple: false });
+    if (!files.length) return;
+    try {
+      const text = LA.decodeLrcBytes(await files[0].arrayBuffer());
+      if (!text.trim()) throw new Error('empty lrc');
+      await LA.store.updateTrackMeta(track.songid, { lrc: text });
+      track.lrc = text;
+      this.patch(s => ({ queue: [...s.queue] }));
+      if (this.state.currentId === track.id) this.parseAndSetLyrics(text, track.id);
+      this.showToast(tr('localLrcImported'));
+    } catch (e) {
+      this.showToast(tr('localLrcFailed'));
+    }
+  }
+
+  playLocalFromStart(trackId) {
+    const LA = window.ListeningLocalAudio;
+    this.closeMenu();
+    this.closeLocalTrackModal();
+    const track = this.state.queue.find(t => t.id === trackId && t.source === 'local');
+    if (!track) return;
+    if (LA && track.songid) {
+      const nextMap = LA.clearLocalProgress(track.songid);
+      this.patch({ localResumeMap: nextMap });
+    }
+    if (!this.state.playOrder.includes(track.id)) {
+      this.patch(s => ({ playOrder: [track.id, ...s.playOrder] }));
+    }
+    this.startTrack(track, 0);
+  }
+
+  async removeLocalTrack(trackId) {
+    const LA = window.ListeningLocalAudio;
+    this.closeLocalTrackModal();
+    const track = this.state.queue.find(t => t.id === trackId && t.source === 'local');
+    if (!track) return;
+    if (LA && track.songid) {
+      await LA.store.deleteTrack(track.songid);
+      const nextMap = LA.clearLocalProgress(track.songid);
+      this.patch({ localResumeMap: nextMap });
+    }
+    if (this.state.playOrder.includes(track.id)) this.removeFromQueue(track.id);
+    if (this.state.currentId === track.id) {
+      this.unloadAudio();
+      this.patch({ currentId: null, currentTime: 0, playing: false, loadingTrackId: null, lyrics: [], lyricsTrackId: null, lyricsLoading: false, exportReady: false });
+    }
+    await this.loadLocalLibrary();
+    this.persist();
+    this.showToast(tr('localTrackRemoved'));
+  }
+
+  async clearLocalLibrary() {
+    const LA = window.ListeningLocalAudio;
+    this.closeMenu();
+    if (!LA || !confirm(tr('confirmClearLocal'))) return;
+    const localIdSet = new Set(this.state.localTrackIds || []);
+    const wasLocalCurrent = localIdSet.has(this.state.currentId);
+    await LA.store.clearAll();
+    const nextMap = LA.clearAllLocalProgress();
+    const nextOrder = this.state.playOrder.filter(id => !localIdSet.has(id));
+    if (wasLocalCurrent && this._audio) {
+      this._audio.pause();
+      this._audio.removeAttribute('src');
+      this._audio.load();
+    }
+    this.patch({
+      playOrder: nextOrder,
+      localResumeMap: nextMap,
+      ...(wasLocalCurrent ? { currentId: nextOrder[0] ?? null, currentTime: 0, playing: false, loadingTrackId: null, lyrics: [], lyricsTrackId: null } : {}),
+    });
+    await this.loadLocalLibrary();
+    this.persist();
+    this.showToast(tr('localCleared'));
+  }
+
   setCacheCap(mb) {
     if (mb === this.state.cacheCapMB) return;
     saveCacheCapMB(mb);
@@ -3791,12 +4661,16 @@ class Component extends DCLogic {
     if (t.id === this.state.currentId) this.patch({ exportReady: false });
   }
 
-  // 歌单 id → { name, tracks }：普通歌单按 trackIds，「喜欢的音乐」按 likedOrder，「已缓存」按最近播放时间。
-  // name 是显示用的名字（内置的两个跟着界面语言，见 playlistLabel）
-  // 列表显示 / 播放全部 / 导出 / 缓存全部都从这里取，三种来源只写这一遍
+  // 歌单 id → { name, tracks }：普通歌单按 trackIds，「喜欢的音乐」按 likedOrder，「已缓存」按最近播放时间，「本地音乐」按 localTrackIds。
+  // name 是显示用的名字（内置项跟着界面语言，见 playlistLabel）
+  // 列表显示 / 播放全部 / 导出 / 缓存全部都从这里取
   playlistContext(pid, s = this.state) {
     if (pid === CACHED_VIEW_ID) {
       return { name: tr('cachedName'), virtual: true, tracks: this.cachedTrackIds().map(id => s.queue.find(t => t.id === id)).filter(Boolean) };
+    }
+    if (pid === LOCAL_VIEW_ID) {
+      const localTracks = (s.localTrackIds || []).map(id => s.queue.find(t => t.id === id)).filter(Boolean);
+      return { name: tr('localName'), virtual: true, tracks: localTracks };
     }
     const pl = s.playlists.find(p => p.id === pid);
     if (!pl) return null;
@@ -3882,7 +4756,7 @@ class Component extends DCLogic {
     if (this.isTrackCached(track)) return putCachedMeta(audioCacheKey(track), trackCacheMeta(track));
   }
 
-  // 本地曲库里按歌名 / 歌手 / 专辑找（不区分大小写）。同一首歌（缓存 key 相同）只出一次，已缓存的排前面
+  // 本地曲库里按歌名 / 歌手 / 专辑找（不区分大小写）。同一首歌（缓存 key 相同）只出一次，可离线播放的排前面
   searchLocalLibrary(q) {
     const needle = q.trim().toLowerCase();
     if (!needle) return [];
@@ -3896,7 +4770,7 @@ class Component extends DCLogic {
       seen.add(k);
       out.push(t);
     }
-    return out.sort((a, b) => Number(this.isTrackCached(b)) - Number(this.isTrackCached(a)));
+    return out.sort((a, b) => Number(b.source === 'local' || this.isTrackCached(b)) - Number(a.source === 'local' || this.isTrackCached(a)));
   }
 
   // 把本地曲库的匹配结果当成搜索结果展示。reason：'offline' 断网时直接搜本地；'empty' 联网没搜到时退而求其次。
@@ -3906,9 +4780,9 @@ class Component extends DCLogic {
     const results = this.searchLocalLibrary(q);
     if (!results.length && reason !== 'offline') return false;
     this.patch({ page: 'search', appliedQuery: q, hasSearched: true, isSearching: false, searchResults: results, localSearch: true, suggestDismissed: true, suggestActiveIdx: -1, suggestions: [] });
-    const cachedN = results.filter(t => this.isTrackCached(t)).length;
+    const playableN = results.filter(t => t.source === 'local' || this.isTrackCached(t)).length;
     if (reason === 'offline') {
-      this.showToast(results.length ? tr('offlineFoundLocal', results.length, cachedN) : tr('offlineNoneLocal', q));
+      this.showToast(results.length ? tr('offlineFoundLocal', results.length, playableN) : tr('offlineNoneLocal', q));
     } else {
       this.showToast(tr('onlineFallbackLocal', q, results.length));
     }
@@ -4144,6 +5018,8 @@ class Component extends DCLogic {
   }
 
   toggleLike(id) {
+    const target = this.state.queue.find(t => t.id === id) || this.state.searchResults.find(t => t.id === id) || this.state.recommendations.find(t => t.id === id);
+    if (target && target.source === 'local') return;
     const isLiked = !!this.state.liked[id];
     if (!isLiked) this.ensureQueued(id);
     const liked = { ...this.state.liked };
@@ -4325,7 +5201,11 @@ class Component extends DCLogic {
     });
   }
 
-  openAddModal(id) { this.patch({ addModalId: id }); }
+  openAddModal(id) {
+    const target = this.state.queue.find(t => t.id === id) || this.state.searchResults.find(t => t.id === id) || this.state.recommendations.find(t => t.id === id);
+    if (target && target.source === 'local') return;
+    this.patch({ addModalId: id });
+  }
   closeAddModal() { this.patch({ addModalId: null }); }
   openCreateModal() { this.patch({ createModalOpen: true, createName: '' }); }
   closeCreateModal() { this.patch({ createModalOpen: false }); }
@@ -4376,16 +5256,17 @@ class Component extends DCLogic {
     if (!first) { this.showToast(s.online ? tr('playAllNoneCachedOnly') : tr('playAllNoneOffline')); return; }
     this.patch({ playOrder: ctx.tracks.map(t => t.id) });
     this.startTrack(first);
-    this.showToast(this.isOfflineMode() ? tr('playingCachedOf', ctx.name) : tr('playingPlaylist', ctx.name));
+    this.showToast(this.isOfflineMode() && s.viewingPlaylistId !== LOCAL_VIEW_ID ? tr('playingCachedOf', ctx.name) : tr('playingPlaylist', ctx.name));
   }
 
   // "导出歌单"：把当前歌单的曲目编码成可复制粘贴的字符串，不动播放/曲库状态
   async exportPlaylist() {
     const s = this.state;
     const pid = s.viewingPlaylistId;
-    const ctx = pid ? this.playlistContext(pid) : null;
+    if (!pid || pid === LOCAL_VIEW_ID) return;
+    const ctx = this.playlistContext(pid);
     if (!ctx) return;
-    const tracks = ctx.tracks;
+    const tracks = ctx.tracks.filter(t => t && t.source !== 'local');
     if (!tracks.length) { this.showToast(tr('exportEmptyPlaylist')); return; }
 
     const text = await encodePlaylistExport(ctx.name, tracks);
@@ -4641,8 +5522,17 @@ class Component extends DCLogic {
 
   // 只负责“开始播放这首曲目”，不改动 playOrder——stepTrack/handleTrackEnd 在 playOrder 里原地
   // 导航时用这个，避免每次自动切歌都把当前曲目重新挪到队首、把播放顺序搅乱
-  startTrack(track, resumeAt = 0) {
+  startTrack(track, resumeAt) {
     if (!track) return;
+    if (this.state.currentId != null && (this.state.currentId !== track.id || resumeAt === undefined)) {
+      this.saveCurrentLocalProgress();
+    }
+    let startAt = resumeAt;
+    if (startAt === undefined) {
+      startAt = track.source === 'local' ? this.getLocalResumeSeconds(track) : 0;
+      if (track.source === 'local' && startAt > 0) this.showToast(tr('localResumedToast', fmtTime(startAt)));
+    }
+    startAt = Number(startAt) || 0;
     const auto = this._diagAutoAdvance;
     this.finishListening({ skip: !auto });
     this._diagAutoAdvance = false;
@@ -4657,17 +5547,17 @@ class Component extends DCLogic {
     this._playRetriedForId = null;
     this._lyricsFetchId = null;
     this.armLoadWatchdog(track.id);
-    this.patch({ currentId: track.id, currentTime: resumeAt, playing: true, lyrics: [], lyricsTrackId: null, lyricsLoading: false, loadingTrackId: track.id, exportReady: false });
+    this.patch({ currentId: track.id, currentTime: startAt, playing: true, lyrics: [], lyricsTrackId: null, lyricsLoading: false, loadingTrackId: track.id, exportReady: false });
     this.persist();
     // 已经初始化过 audio 元素时（自动切歌走的就是这条路径）直接同步调用，
     // 不经 setTimeout(0) 多绕一圈——切到后台的标签页正是最容易被浏览器限流延迟的场景，
     // ended 事件到真正调用 play() 的间隔越短越好
     if (this._audio) {
-      this.loadAndPlay(track, resumeAt);
+      this.loadAndPlay(track, startAt);
     } else {
       setTimeout(() => {
         this.initAudio();
-        this.loadAndPlay(track, resumeAt);
+        this.loadAndPlay(track, startAt);
       }, 0);
     }
   }
@@ -4739,7 +5629,7 @@ class Component extends DCLogic {
   // ended 触发的那一刻才从零开始联网。纯粹是锦上添花的后台工作：失败/慢/没赶上都不影响正常
   // 播放路径，loadAndPlay 该走的完整流程照样会走一遍
   async prefetchTrack(track) {
-    if (!track || track.id === this._prefetchedForId) return;
+    if (!track || track.source === 'local' || track.id === this._prefetchedForId) return;
     // 断网时预取注定失败，白白触发一串请求超时；不记 _prefetchedForId，联网后这首还能再预取
     if (!this.state.online) return;
     this._prefetchedForId = track.id;
@@ -4822,6 +5712,12 @@ class Component extends DCLogic {
     }
     const track = this.state.queue.find(t => t.id === this.state.currentId);
     const why = String(reason).slice(0, 80);
+    if (track && track.source === 'local') {
+      diagLog('播放失败', { 原因: why, 处理: '本地停止' });
+      this.showToast(tr('localPlayFailed'));
+      this.patch({ playing: false, loadingTrackId: null });
+      return;
+    }
     if (track && this._playRetriedForId !== track.id) {
       diagLog('播放失败', { 原因: why, 处理: '重试' });
       this._playRetriedForId = track.id;
@@ -4855,8 +5751,6 @@ class Component extends DCLogic {
 
   loadAndPlay(track, resumeAt = 0) {
     if (!track) return;
-    const API = window.ListeningAPI;
-    if (!API) { this.showToast(tr('apiNotLoaded')); return; }
 
     // 给这次加载尝试编个号：handlePlaybackFailure 靠它分辨"这个失败信号还对应最新的这次尝试吗"——
     // 一次真实失败常常会同时触发 error 事件和 play() 被拒绝两个信号，靠这个编号只处理一次、
@@ -4872,6 +5766,65 @@ class Component extends DCLogic {
     this._mediaSourceToken = null;
     this._mediaBuffering = true;
     this.syncMediaSessionPosition(true);
+
+    // 本地音频：零联网，直接从独立本地库或文件句柄读取并生成 blob: 播放
+    if (track.source === 'local') {
+      if (track.lrc) this.parseAndSetLyrics(track.lrc, track.id);
+      else this.markLyricsUnavailable(track.id);
+      const LA = window.ListeningLocalAudio;
+      if (!LA) { this.showToast(tr('localPlayFailed')); this.patch({ playing: false, loadingTrackId: null }); return; }
+      this._audioErrorToken = myToken;
+      this.stopHLS();
+      if (this._objectUrl) { URL.revokeObjectURL(this._objectUrl); this._objectUrl = null; }
+      LA.store.getTrackFile(track.songid, { requestPermission: true }).then(res => {
+        if (myToken !== this._loadToken) return;
+        if (res.status === 'permission-needed') {
+          clearTimeout(this._loadWatchdogTimer);
+          this._loadWatchdogTimer = null;
+          this._loadWatchdogTrackId = null;
+          this.patch({ localNeedsPermission: true, playing: false, loadingTrackId: null });
+          this.showToast(tr('localPermissionDenied'));
+          return;
+        }
+        if (res.status !== 'ok' || !res.file) {
+          clearTimeout(this._loadWatchdogTimer);
+          this._loadWatchdogTimer = null;
+          this._loadWatchdogTrackId = null;
+          this.patch({ playing: false, loadingTrackId: null });
+          this.showToast(tr('localFileMissing'));
+          return;
+        }
+        diagLog('音源', { 走: '本地音频' });
+        this._playingFromCache = false;
+        this._mediaSourceToken = myToken;
+        this._objectUrl = URL.createObjectURL(res.file);
+        a.src = this._objectUrl;
+        const applySeek = () => {
+          if (myToken !== this._loadToken || resumeAt <= 0) return;
+          const dur = isFinite(a.duration) && a.duration > 0 ? a.duration : 0;
+          const target = dur > 0 ? Math.min(resumeAt, Math.max(0, dur - 1)) : resumeAt;
+          try { a.currentTime = target; } catch (e) {}
+        };
+        if (resumeAt > 0) {
+          a.addEventListener('loadedmetadata', applySeek, { once: true });
+          applySeek();
+        } else {
+          a.currentTime = 0;
+        }
+        this.applyUserVolume(this.state.volume);
+        this.resumeAudioContext();
+        a.play().catch(e => { console.error('local play error:', e); this.handlePlaybackFailure('local play() rejected: ' + e, myToken); });
+      }).catch(e => {
+        if (myToken !== this._loadToken) return;
+        console.error('local file read error:', e);
+        this.patch({ playing: false, loadingTrackId: null });
+        this.showToast(tr('localFileMissing'));
+      });
+      return;
+    }
+
+    const API = window.ListeningAPI;
+    if (!API) { this.showToast(tr('apiNotLoaded')); return; }
 
     // 如果已有播放链接就直接播放，否则加载详情
     const go = (onNeedDetails) => {
@@ -5044,11 +5997,13 @@ class Component extends DCLogic {
         // 而不是对着空 src 调用 play() 却什么都不播、UI 却显示"正在播放"
         const resuming = s.queue.find(t => t.id === s.currentId);
         let track = resuming || s.queue.find(t => t.id === s.playOrder[0]);
-        let resumeAt = resuming ? (s.currentTime || 0) : 0;
+        let resumeAt = resuming
+          ? (resuming.source === 'local' ? (this.getLocalResumeSeconds(resuming) || s.currentTime || 0) : (s.currentTime || 0))
+          : (track && track.source === 'local' ? undefined : 0);
         // 离线打开 App 时上次那首可能没缓存：顺着播放队列往后找一首已缓存的从头放
         if (track && !this.isPlayable(track)) {
           track = this.findPlayableInOrder(s.playOrder.indexOf(track.id), 1);
-          resumeAt = 0;
+          resumeAt = track && track.source === 'local' ? undefined : 0;
           if (!track) { this.showToast(tr('offlineQueueNoneCached')); return; }
         }
         // 一首都没有（播放队列被移空了）就什么都不做：对着空的 audio 调 play() 也会触发 play 事件，
@@ -5077,6 +6032,7 @@ class Component extends DCLogic {
       const finalTime = frac(ev.clientX) * a.duration;
       a.currentTime = finalTime;
       this.setState({ currentTime: finalTime, seeking: false });
+      this.saveCurrentLocalProgress(finalTime);
       mediaSessionBridge.setPosition(a.duration, finalTime);
       document.removeEventListener('pointermove', onMove);
       document.removeEventListener('pointerup', onUp);
@@ -5244,14 +6200,17 @@ class Component extends DCLogic {
       const isCurrent = t.id === s.currentId;
       const isFirst = i === 0, isLast = i === arr.length - 1;
       const cached = this.isTrackCached(t);
+      const playable = this.isPlayable(t, s);
       return {
         ...t, index: i + 1, indexLabel: pad2(i + 1), isCurrent, notCurrent: !isCurrent,
         coverStyle: coverStyle(t), coverInitial: coverInitial(t),
-        sourceLogo: SOURCE_LOGOS[t.source] || '', sourceLabel: sourceLabel(t.source), durationStr: t.duration ? fmtTime(t.duration) : '',
+        sourceLogo: SOURCE_LOGOS[t.source] || '', sourceLabel: sourceLabel(t.source),
+        sourceTagClass: t.source === 'local' ? 'sw-src is-local' : 'sw-src',
+        durationStr: t.duration ? fmtTime(t.duration) : '',
         artistDisplay: fmtArtistAlbum(t),
         isCached: cached,
         rowClass: 'sw-qrow sw-press' + (isCurrent ? ' is-current' : ''),
-        rowOpacity: offlineMode && !cached ? '0.45' : '1',
+        rowOpacity: offlineMode && !playable ? '0.45' : '1',
         onClick: () => this.playTrackAt(t.id),
         onRemove: (e) => { e.stopPropagation(); this.removeFromQueue(t.id); },
         onDragStart: () => this.dragStart(t.id),
@@ -5273,6 +6232,7 @@ class Component extends DCLogic {
     const viewCtx = (isLibraryPage && s.viewingPlaylistId) ? this.playlistContext(s.viewingPlaylistId, s) : null;
     const isPlaylistView = !!viewCtx;
     const isCachedView = isPlaylistView && s.viewingPlaylistId === CACHED_VIEW_ID;
+    const isLocalView = isPlaylistView && s.viewingPlaylistId === LOCAL_VIEW_ID;
     const isLibraryRoot = isLibraryPage && !isPlaylistView;
     const q = s.appliedQuery;
     let displayTracks = [];
@@ -5285,23 +6245,36 @@ class Component extends DCLogic {
       // 标题/歌手里未必含完整的关键词，再过滤一遍会把这些结果全滤掉，跟提示条里的「找到 N 首」对不上
       displayTracks = s.searchResults;
     }
+    const resumeMap = s.localResumeMap || {};
+    const resumeFor = (t) => {
+      if (!t || t.source !== 'local') return 0;
+      return Number(resumeMap[t.songid] || resumeMap[t.id]) || 0;
+    };
     const tracksRender = displayTracks.map((t, i) => {
       const isCurrent = t.id === s.currentId;
       const liked = !!s.liked[t.id];
       const cached = this.isTrackCached(t);
+      const playable = this.isPlayable(t, s);
+      const resumeSec = resumeFor(t);
       return {
         ...t,
         indexLabel: pad2(i + 1), isCurrent, notCurrent: !isCurrent,
         isCached: cached,
-        rowOpacity: offlineMode && !cached ? '0.45' : '1',
+        rowOpacity: offlineMode && !playable ? '0.45' : '1',
         rowClass: 'sw-row sw-press dc-result-row' + (isCurrent ? ' is-current' : ''),
-        coverStyle: coverStyle(t), coverInitial: coverInitial(t), sourceLogo: SOURCE_LOGOS[t.source] || '', sourceLabel: sourceLabel(t.source),
+        coverStyle: coverStyle(t), coverInitial: coverInitial(t),
+        sourceLogo: SOURCE_LOGOS[t.source] || '', sourceLabel: sourceLabel(t.source),
+        sourceTagClass: t.source === 'local' ? 'sw-src is-local' : 'sw-src',
         artistDisplay: fmtArtistAlbum(t),
+        resumeLabel: resumeSec > 0 ? tr('resumeAt', fmtTime(resumeSec)) : '',
+        showLikeBtn: !isLocalView && t.source !== 'local',
         likeBtnClass: liked ? 'sw-icon-btn is-liked' : 'sw-icon-btn',
-        primaryActionIcon: isCachedView ? 'delete' : (isPlaylistView ? 'playlist_remove' : 'playlist_add'),
-        primaryActionLabel: tr(isCachedView ? 'removeCached' : (isPlaylistView ? 'removeFromPlaylist' : 'addToPlaylist')),
+        primaryActionIcon: isLocalView ? 'more_vert' : (isCachedView ? 'delete' : (isPlaylistView ? 'playlist_remove' : 'playlist_add')),
+        primaryActionLabel: tr(isLocalView ? 'more' : (isCachedView ? 'removeCached' : (isPlaylistView ? 'removeFromPlaylist' : 'addToPlaylist'))),
         onPlay: () => this.playTrackAt(t.id),
-        onAdd: isPlaylistView ? (e) => { e.stopPropagation(); this.removeFromPlaylist(t.id); } : (e) => { e.stopPropagation(); this.openAddModal(t.id); },
+        onAdd: isLocalView
+          ? (e) => { e.stopPropagation(); this.openLocalTrackModal(t.id); }
+          : (isPlaylistView ? (e) => { e.stopPropagation(); this.removeFromPlaylist(t.id); } : (e) => { e.stopPropagation(); this.openAddModal(t.id); }),
         onLike: (e) => { e.stopPropagation(); this.toggleLike(t.id); },
       };
     });
@@ -5337,7 +6310,7 @@ class Component extends DCLogic {
 
     // 列表上方那一行：搜索页是「“关键词” 找到 N 首」（关键词加粗），歌单详情是标题下面的「N 首 · 已缓存 M 首」。
     // statusText 是整句，测试和读屏用；页面上搜索页拆成 statusLead（加粗）+ statusTail 两段排
-    const offlineNote = offlineMode && !isCachedView
+    const offlineNote = offlineMode && !isCachedView && !isLocalView
       ? tr(s.online ? 'offlineNoteCachedOnly' : 'offlineNoteOffline')
       : '';
     let statusLead = '', statusTail = '';
@@ -5345,6 +6318,8 @@ class Component extends DCLogic {
       const n = displayTracks.length;
       if (isCachedView) {
         statusTail = tr('statusCachedView', n, formatBytes(s.cachedBytes));
+      } else if (isLocalView) {
+        statusTail = tr('statusLocalView', n, s.localFolderCount || 0);
       } else {
         const cachedN = displayTracks.filter(t => this.isTrackCached(t)).length;
         statusTail = tr('statusPlaylist', n, cachedN);
@@ -5360,6 +6335,7 @@ class Component extends DCLogic {
     const hasNoResults = !s.isSearching && (isPlaylistView || (isSearchPage && s.hasSearched)) && displayTracks.length === 0;
     let emptyTitle = '', emptyText = '';
     if (isCachedView) { emptyTitle = tr('emptyCachedTitle'); emptyText = tr('emptyCachedText'); }
+    else if (isLocalView) { emptyTitle = tr('emptyLocalViewTitle'); emptyText = tr('emptyLocalViewText'); }
     else if (isPlaylistView) { emptyTitle = tr('emptyPlaylistTitle'); emptyText = tr('emptyPlaylistText'); }
     else if (s.localSearch) { emptyTitle = tr('emptyLocalTitle', q); emptyText = tr('emptyLocalText'); }
     else { emptyTitle = tr('emptySearchTitle', q); emptyText = tr('emptySearchText'); }
@@ -5367,8 +6343,9 @@ class Component extends DCLogic {
     const idx = s.playOrder.indexOf(s.currentId);
     const modeActive = s.playMode !== 0;
     const isLoadingCurrent = s.loadingTrackId != null && s.loadingTrackId === s.currentId;
+    const currentIsLocal = !!(matchedTrack && matchedTrack.source === 'local');
     // 「下载」能不能点：有当前曲目、且它已整段缓存好
-    const canExport = s.exportReady && !!matchedTrack;
+    const canExport = s.exportReady && !!matchedTrack && !currentIsLocal;
     // 分享面板的文本预览。API bundle 还没加载好时留空，按钮照常在，点了会提示
     const shareAPI = window.ListeningAPI;
     const shareTextPreview = (shareAPI && matchedTrack) ? shareAPI.shareText(matchedTrack, s.lang) : '';
@@ -5379,11 +6356,20 @@ class Component extends DCLogic {
     const playlistCount = (pl) => pl.id === 'liked'
       ? s.queue.filter(t => s.liked[t.id]).length
       : s.queue.filter(t => (pl.trackIds || []).includes(t.id)).length;
-    // 「已缓存」排在最上面：它不是真歌单（不进持久化的 playlists），不能删，数量就是能列出来的已缓存首数。
-    // 编号 01、02…；内置的两个（已缓存、喜欢的音乐）名字后面带个小图标。歌单里存的 tileBg 不再画出来，但数据原样留着
+    const localTracksCount = (s.localTrackIds || []).filter(id => s.queue.some(t => t.id === id)).length;
+    const hasLocalFolders = (s.localFolderCount || 0) > 0;
+    const hasLocalTracks = localTracksCount > 0;
+    // 「本机」分节（已缓存、本地音频）与「我的歌单」分节（喜欢的音乐、自建歌单）在视觉上清楚分开
     const cachedEntry = { id: CACHED_VIEW_ID, name: tr('cachedName'), builtin: true, glyph: 'download_done', countLabel: s.cachedCount };
-    const playlistsRender = [cachedEntry, ...s.playlists.map(pl => ({ ...pl, name: playlistLabel(pl), countLabel: playlistCount(pl) }))].map((pl, i) => ({
+    const localEntry = { id: LOCAL_VIEW_ID, name: tr('localName'), builtin: true, glyph: 'music_note', countLabel: localTracksCount };
+    const deviceEntriesRender = [cachedEntry, localEntry].map((pl, i) => ({
       ...pl, indexLabel: pad2(i + 1),
+      hasGlyph: true, glyph: pl.glyph || '',
+      onClick: () => this.selectPlaylist(pl.id),
+    }));
+    const playlistsRender = s.playlists.map((pl, i) => ({
+      ...pl, name: playlistLabel(pl), countLabel: playlistCount(pl),
+      indexLabel: pad2(i + 1),
       hasGlyph: !!pl.builtin, glyph: pl.builtin ? (pl.glyph || '') : '',
       onClick: () => this.selectPlaylist(pl.id),
     }));
@@ -5394,7 +6380,15 @@ class Component extends DCLogic {
     const addTrack = s.addModalId != null
       ? (s.searchResults.find(t => t.id === s.addModalId) || s.queue.find(t => t.id === s.addModalId))
       : null;
+    const localModalTrack = s.localTrackMenuId != null
+      ? s.queue.find(t => t.id === s.localTrackMenuId)
+      : null;
     const viewedPlaylist = isPlaylistView ? s.playlists.find(p => p.id === s.viewingPlaylistId) : null;
+    const releaseTitles = tr('releaseNoteTitles');
+    const releaseDescs = tr('releaseNoteDescs');
+    const releaseItemsRender = releaseTitles.map((title, i) => ({
+      key: 'rel' + i, indexLabel: pad2(i + 1), title, desc: releaseDescs[i] || '',
+    }));
 
     const batchHere = !!(s.batchCache && s.batchCache.pid === s.viewingPlaylistId);
     // 设置页「缓存与离线」
@@ -5437,8 +6431,8 @@ class Component extends DCLogic {
         aiKeyToggleLabel: tr(s.aiShowKey ? 'aiHideKey' : 'aiShowKey'),
         aiEnableToggleClass: 'sw-toggle' + (s.aiDraft.enabled ? ' is-on' : ''), aiAutoToggleClass: 'sw-toggle' + (s.aiDraft.auto ? ' is-on' : ''),
         aiGenerateDisabled: !s.aiConfig.enabled || s.aiBusy || this.isOfflineMode(s),
-        page: s.page, isSearchPage, isLibraryPage, isSettingsPage, isLibraryRoot, isPlaylistView,
-        track,
+        page: s.page, isSearchPage, isLibraryPage, isSettingsPage, isLibraryRoot, isPlaylistView, isLocalView,
+        track, currentIsLocal,
         currentTimeStr: fmtTime(s.currentTime), durationStr: fmtTime(duration), progressPct, volume: s.volume,
         thumbClass: 'sw-bar-thumb' + (s.seeking ? ' is-seeking' : ''),
         adaptiveBtnClass: 'sw-ctrl' + (s.adaptiveVolume ? ' is-on' : ' is-dim'),
@@ -5458,10 +6452,18 @@ class Component extends DCLogic {
         playlistHeaderName: viewCtx ? viewCtx.name : '',
         backRowClass: 'sw-back-row' + (playlistMenuOpen ? ' has-menu' : ''),
         playlistMenuOpen,
+        showPlaylistMenuBtn: !isLocalView || hasLocalFolders || hasLocalTracks,
+        hasLocalFolders, hasLocalTracks,
         canDeletePlaylist: !!(viewedPlaylist && !viewedPlaylist.builtin),
+        showPlaylistActions: isLocalView || (isPlaylistView && displayTracks.length > 0),
         showPlayAll: isPlaylistView && displayTracks.length > 0,
-        // 「缓存全部」：「已缓存」视图里没意义；正在缓存这个歌单时按钮变成进度，再点是停止
-        showCacheAll: isPlaylistView && !isCachedView && displayTracks.length > 0,
+        addFilesBtnClass: displayTracks.length === 0 ? 'sw-btn sw-btn-primary' : 'sw-btn sw-btn-outline',
+        canPickLocalFolder: IS_NATIVE || typeof window.showDirectoryPicker === 'function',
+        showLocalPermissionNotice: isLocalView && !!s.localNeedsPermission,
+        showLocalDropHint: isLocalView && !IS_NATIVE,
+        localDropHintClass: 'sw-local-drop-hint' + (s.localDragging ? ' is-dragover' : ''),
+        // 「缓存全部」：「已缓存」和「本地音频」视图里不需要；正在缓存这个歌单时按钮变成进度，再点是停止
+        showCacheAll: isPlaylistView && !isCachedView && !isLocalView && displayTracks.length > 0,
         cacheAllLabel: batchHere ? tr('cachingProgress', s.batchCache.done + s.batchCache.failed, s.batchCache.total) : tr('cacheAll'),
         cacheAllIcon: batchHere ? 'progress_activity' : 'download',
         cacheAllIconClass: batchHere ? 'ms is-spinning' : 'ms',
@@ -5484,13 +6486,14 @@ class Component extends DCLogic {
         sourcesRender,
         prevDisabled: !(idx >= 0 && s.playOrder.length > 1), nextDisabled: !(idx >= 0 && s.playOrder.length > 1),
         playDisabled: !matchedTrack, hasTrack: !!matchedTrack,
+        likeDisabled: !matchedTrack || currentIsLocal,
         playIcon: isLoadingCurrent ? 'progress_activity' : (s.playing ? 'pause' : 'play_arrow'),
         playIconClass: 'ms' + (isLoadingCurrent ? ' is-spinning' : ''),
         playLabel: tr(isLoadingCurrent ? 'loading' : (s.playing ? 'pause' : 'play')),
         modeIcon: PLAY_MODE_ICONS[s.playMode], modeLabel: playModeLabel(s.playMode),
         modeBtnClass: 'sw-ctrl' + (modeActive ? ' is-on' : ' is-dim'),
-        likeBtnClass: 'sw-ctrl' + (nowPlayingLiked ? ' is-liked' : ' is-dim'),
-        playlistsRender,
+        likeBtnClass: 'sw-ctrl' + (nowPlayingLiked && !currentIsLocal ? ' is-liked' : ' is-dim'),
+        deviceEntriesRender, playlistsRender,
         hasAddModal: s.addModalId != null, playlistOptions,
         addModalTrackText: addTrack ? (addTrack.artist ? `${addTrack.title} · ${addTrack.artist}` : addTrack.title) : '',
         hasCreateModal: s.createModalOpen, createName: s.createName,
@@ -5498,6 +6501,14 @@ class Component extends DCLogic {
         shareModalOpen: s.shareModalOpen, shareTextPreview,
         shareNoLink: !!matchedTrack && !shareHasLink,
         shareCanSystemShare: IS_NATIVE ? nativeHas('Share') : typeof navigator.share === 'function',
+        releaseModalOpen: !!s.releaseModalOpen,
+        releaseKicker: s.releaseModalManual ? tr('whatsNew') : tr('releaseUpdatedBadge'),
+        releaseVersionMeta: `v${s.appVersion || APP_RELEASE.version} · ${APP_RELEASE.date}`,
+        releaseItemsRender,
+        hasLocalTrackModal: !!localModalTrack,
+        localModalTitle: localModalTrack ? localModalTrack.title : '',
+        localModalSub: localModalTrack ? fmtArtistAlbum(localModalTrack) : '',
+        localModalHasResume: !!(localModalTrack && resumeFor(localModalTrack) > 0),
         hasToast: !!s.toast, toastText: s.toast || '', toastKey: s.toastKey,
         showBatteryHint: !!s.showBatteryHint,
         isNative: IS_NATIVE,
@@ -5505,7 +6516,7 @@ class Component extends DCLogic {
         // 和电池提示条位置重叠，那个先显示，点掉之后再出这个
         showUpdateBanner: !!s.updateInfo && !s.showBatteryHint,
         updateBannerText: s.updateInfo ? tr('updateBanner', s.updateInfo.tag, s.appVersion) : '',
-        appVersionText: s.appVersion || '—',
+        appVersionText: s.appVersion || APP_RELEASE.version,
         // 离线：顶栏右边的红色图标（点了进设置页），以及设置页里的「缓存与离线」
         showOfflineChip: offlineMode,
         offlineChipIcon: s.online ? 'download_done' : 'cloud_off',
@@ -5540,6 +6551,20 @@ class Component extends DCLogic {
         clearAudioCache: () => this.clearAudioCache(),
         toggleCarLyrics: () => this.toggleCarLyrics(),
         copyDiagLog: () => this.copyDiagLog(),
+        openReleaseNotes: () => this.openReleaseNotes(),
+        closeReleaseNotes: () => this.closeReleaseNotes(),
+        pickLocalFiles: () => this.pickLocalFiles(),
+        pickLocalFolder: () => this.pickLocalFolder(),
+        refreshLocalFolders: () => this.refreshLocalFolders(),
+        clearLocalLibrary: () => this.clearLocalLibrary(),
+        reauthorizeLocal: () => this.reauthorizeLocal(),
+        onLocalDragOver: (e) => this.onLocalDragOver(e),
+        onLocalDragLeave: (e) => this.onLocalDragLeave(e),
+        onLocalDrop: (e) => this.onLocalDrop(e),
+        closeLocalTrackModal: () => this.closeLocalTrackModal(),
+        localActionImportLrc: () => this.importLrcForTrack(this.state.localTrackMenuId ?? this.state.currentId),
+        localActionPlayFromStart: () => this.playLocalFromStart(this.state.localTrackMenuId ?? this.state.currentId),
+        localActionRemove: () => this.removeLocalTrack(this.state.localTrackMenuId),
         cancelSearch: () => this.cancelSearch(),
         playAllRecommendations: () => this.playAllRecommendations(), nextRecommendationBatch: () => this._recommendationEngine?.next(),
         retryRecommendations: () => this._recommendationEngine?.refreshBasic(true),
