@@ -341,5 +341,90 @@ check('removing and clearing local audio preserves online cache listening-audio-
   && Object.keys(afterClear.progressMap).length === 0 && errors.length === 0,
   { afterRemoveOne, ...afterClear, errors });
 
+// 11. Codex 二轮回归：拖拽多个音频 + 同名 .lrc 时在首个 await 前同步取完所有句柄 Promise
+const multiDrop = await L2(`return (async () => {
+  const LA = window.ListeningLocalAudio;
+  const origList = LA.store.listTracks;
+  const origPut = LA.store.putTracks;
+  const origListF = LA.store.listFolders;
+  const origCheck = LA.store.checkAnyPermissionNeeded;
+  const mem = new Map();
+  LA.store.listTracks = async () => [...mem.values()].sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+  LA.store.putTracks = async (items) => { for (const it of items) mem.set(it.localId, it); };
+  LA.store.listFolders = async () => [];
+  LA.store.checkAnyPermissionNeeded = async () => false;
+  try {
+    logic.selectPlaylist('__local');
+    const wavBytes = new Uint8Array(arg);
+    const makeHandle = (id, name, file) => ({
+      kind: 'file', name, _id: id,
+      async getFile() { return file; },
+      async isSameEntry(other) { return !!other && other._id === id; },
+    });
+    const h1 = makeHandle('d1', 'drop1.wav', new File([wavBytes], 'drop1.wav', { type: 'audio/wav', lastModified: 100 }));
+    const h2 = makeHandle('d2', 'drop2.wav', new File([wavBytes], 'drop2.wav', { type: 'audio/wav', lastModified: 200 }));
+    const hLrc = makeHandle('d3', 'drop1.lrc', new File(['[00:01.00]拖拽匹配歌词'], 'drop1.lrc', { type: 'text/plain', lastModified: 100 }));
+    let readable = true;
+    const makeItem = (h) => ({
+      kind: 'file',
+      getAsFileSystemHandle() {
+        const ok = readable;
+        Promise.resolve().then(() => { readable = false; });
+        return Promise.resolve(ok ? h : null);
+      },
+    });
+    await logic.onLocalDrop({
+      preventDefault() {},
+      dataTransfer: { items: [makeItem(h1), makeItem(h2), makeItem(hLrc)], files: [] },
+    });
+    const list = [...mem.values()];
+    return { count: list.length, hasLrcOnDrop1: !!list.find(r => r.fileName === 'drop1.wav' && r.lrc && r.lrc.includes('拖拽匹配歌词')) };
+  } finally {
+    LA.store.listTracks = origList;
+    LA.store.putTracks = origPut;
+    LA.store.listFolders = origListF;
+    LA.store.checkAnyPermissionNeeded = origCheck;
+  }
+})();`, wavA);
+check('onLocalDrop collects all getAsFileSystemHandle() promises before first await so multi-file + .lrc drop imports every item',
+  multiDrop.count === 2 && multiDrop.hasLrcOnDrop1, multiDrop);
+
+// 12. Codex 二轮回归：两个不同文件夹下相同相对路径/大小/时间的音频不互相覆盖，同文件夹同句柄刷新正常去重
+const crossFolder = await L2(`return (async () => {
+  const LA = window.ListeningLocalAudio;
+  const origList = LA.store.listTracks;
+  const origPut = LA.store.putTracks;
+  const origListF = LA.store.listFolders;
+  const origCheck = LA.store.checkAnyPermissionNeeded;
+  const mem = new Map();
+  LA.store.listTracks = async () => [...mem.values()].sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+  LA.store.putTracks = async (items) => { for (const it of items) mem.set(it.localId, it); };
+  LA.store.listFolders = async () => [];
+  LA.store.checkAnyPermissionNeeded = async () => false;
+  try {
+    const wavBytes = new Uint8Array(arg);
+    const makeHandle = (id) => ({
+      kind: 'file', name: '01.wav', _id: id,
+      async getFile() { return new File([wavBytes], '01.wav', { type: 'audio/wav', lastModified: 9999 }); },
+      async isSameEntry(other) { return !!other && other._id === id; },
+    });
+    const hA = makeHandle('folderA/01.wav');
+    const hB = makeHandle('folderB/01.wav');
+    const r1 = await logic.importLocalHandles([{ handle: hA, name: '01.wav', relDir: '', relPath: '01.wav' }], new Map(), { folderId: 'fld_A', silent: true });
+    const r2 = await logic.importLocalHandles([{ handle: hB, name: '01.wav', relDir: '', relPath: '01.wav' }], new Map(), { folderId: 'fld_B', silent: true });
+    const r3 = await logic.importLocalHandles([{ handle: hA, name: '01.wav', relDir: '', relPath: '01.wav' }], new Map(), { folderId: 'fld_A', silent: true });
+    return { r1, r2, r3, total: mem.size, folders: [...mem.values()].map(x => x.folderId).sort() };
+  } finally {
+    LA.store.listTracks = origList;
+    LA.store.putTracks = origPut;
+    LA.store.listFolders = origListF;
+    LA.store.checkAnyPermissionNeeded = origCheck;
+  }
+})();`, wavA);
+check('identically named/sized files in different folders remain separate while refreshing the same handle deduplicates',
+  crossFolder.r1.added === 1 && crossFolder.r2.added === 1 && crossFolder.r2.updated === 0
+  && crossFolder.r3.added === 0 && crossFolder.r3.updated === 1 && crossFolder.total === 2
+  && crossFolder.folders.join(',') === 'fld_A,fld_B', crossFolder);
+
 await browser.close();
 process.exit(finish());

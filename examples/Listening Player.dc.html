@@ -4326,8 +4326,23 @@ class Component extends DCLogic {
       const item = entries[i];
       let file;
       try { file = await item.handle.getFile(); } catch (e) { continue; }
-      const sig = LA.makeLocalSignature(file.name, file.size, file.lastModified, item.relPath);
-      const prev = bySig.get(sig);
+      const scopedPath = folderId ? `${folderId}::${item.relPath || file.name}` : (item.relPath || file.name);
+      const sig = LA.makeLocalSignature(file.name, file.size, file.lastModified, scopedPath);
+      let prev = null;
+      if (item.handle && typeof item.handle.isSameEntry === 'function') {
+        for (const r of existing) {
+          if (r.storageMode === 'handle' && r.fileHandle && typeof r.fileHandle.isSameEntry === 'function') {
+            try { if (await r.fileHandle.isSameEntry(item.handle)) { prev = r; break; } } catch (e) {}
+          }
+        }
+      }
+      if (!prev) {
+        const cand = bySig.get(sig);
+        const canCompareHandle = !!(cand && cand.storageMode === 'handle' && cand.fileHandle
+          && typeof cand.fileHandle.isSameEntry === 'function'
+          && item.handle && typeof item.handle.isSameEntry === 'function');
+        if (cand && !canCompareHandle) prev = cand;
+      }
       const tags = await LA.parseAudioFile(file, file.name);
       let lrc = tags.lrc || (prev && prev.lrc) || null;
       const lrcHandle = lrcByDirAndStem.get(`${item.relDir || ''}::${LA.fileBaseKey(file.name)}`);
@@ -4340,7 +4355,7 @@ class Component extends DCLogic {
       }
       const localId = prev ? prev.localId : ('loc_' + baseTime + '_' + i + '_' + Math.random().toString(36).slice(2, 6));
       if (prev) updated++; else added++;
-      toSave.push({
+      const rec = {
         localId,
         signature: sig,
         storageMode: 'handle',
@@ -4357,7 +4372,10 @@ class Component extends DCLogic {
         lrc,
         coverBlob: tags.coverBlob || (prev && prev.coverBlob) || null,
         addedAt: prev ? prev.addedAt : (baseTime + (entries.length - i)),
-      });
+      };
+      toSave.push(rec);
+      if (!prev) existing.push(rec);
+      bySig.set(sig, rec);
     }
     if (toSave.length) {
       await LA.store.putTracks(toSave);
@@ -4520,24 +4538,37 @@ class Component extends DCLogic {
     const LA = window.ListeningLocalAudio;
     if (!LA || !e.dataTransfer) return;
 
+    // 必须在首次 await 前同步获取全部句柄 Promise 和兜底文件列表：drop 事件结束后 DataTransfer 不可读
     const items = Array.from(e.dataTransfer.items || []);
+    const fallbackFiles = Array.from(e.dataTransfer.files || []);
     const canHandles = !IS_NATIVE && items.some(it => typeof it.getAsFileSystemHandle === 'function');
     if (canHandles) {
-      const handles = [];
+      const handlePromises = [];
       for (const it of items) {
         if (it.kind !== 'file' || typeof it.getAsFileSystemHandle !== 'function') continue;
         try {
-          const h = await it.getAsFileSystemHandle();
-          if (h) handles.push(h);
+          handlePromises.push(Promise.resolve(it.getAsFileSystemHandle()).catch(() => null));
         } catch (err) {}
       }
+      const handles = (await Promise.all(handlePromises)).filter(Boolean);
       if (handles.length) {
         const audioEntries = [];
         const lrcByKey = new Map();
+        const existingFolders = await LA.store.listFolders();
         for (const h of handles) {
           if (h.kind === 'directory') {
-            const folderId = 'fld_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-            await LA.store.putFolder({ folderId, name: h.name, dirHandle: h, addedAt: Date.now() });
+            let folderId = null;
+            for (const f of existingFolders) {
+              if (f.dirHandle && typeof f.dirHandle.isSameEntry === 'function') {
+                try { if (await f.dirHandle.isSameEntry(h)) { folderId = f.folderId; break; } } catch (err) {}
+              }
+            }
+            if (!folderId) {
+              folderId = 'fld_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+              const folderRec = { folderId, name: h.name, dirHandle: h, addedAt: Date.now() };
+              await LA.store.putFolder(folderRec);
+              existingFolders.push(folderRec);
+            }
             const scanned = await LA.scanDirectoryHandle(h);
             if (scanned.audioFiles.length) {
               await this.importLocalHandles(scanned.audioFiles, scanned.lrcByDirAndStem, { folderId });
@@ -4553,8 +4584,7 @@ class Component extends DCLogic {
       }
     }
 
-    const files = Array.from(e.dataTransfer.files || []);
-    if (files.length) await this.importLocalBlobFiles(files, { notifyCopy: !IS_NATIVE });
+    if (fallbackFiles.length) await this.importLocalBlobFiles(fallbackFiles, { notifyCopy: !IS_NATIVE });
   }
 
   async importLrcForTrack(trackId) {
