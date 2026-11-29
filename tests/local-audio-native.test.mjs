@@ -68,7 +68,24 @@ await ctx.addInitScript(({ PNG_B64, CURRENT_RELEASE_ID }) => {
       },
       tracks: [
         {
+          contentUri: 'content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2FSongA.wav',
+          docKey: 'com.android.externalstorage.documents::primary:Music/SongA.wav',
+          fileName: '林俊杰 - 江南.wav',
+          relPath: '林俊杰 - 江南.wav',
+          fileSize: 400044,
+          lastModified: 1700000001000,
+          mimeType: 'audio/wav',
+          title: '江南',
+          artist: '林俊杰',
+          album: '第二天堂',
+          duration: 25,
+          lrc: '[00:00.50]风到这里就是粘\n[00:12.00]粘住过客的思念',
+          coverBase64: PNG_B64,
+          coverMime: 'image/png',
+        },
+        {
           contentUri: 'content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2FFolder1.wav',
+          docKey: 'com.android.externalstorage.documents::primary:Music/Folder1.wav',
           fileName: '周杰伦 - 稻香.wav',
           relPath: '周杰伦 - 稻香.wav',
           fileSize: 400044,
@@ -81,6 +98,7 @@ await ctx.addInitScript(({ PNG_B64, CURRENT_RELEASE_ID }) => {
         },
         {
           contentUri: 'content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2FFolder2.wav',
+          docKey: 'com.android.externalstorage.documents::primary:Music/Folder2.wav',
           fileName: '播客 第一期.wav',
           relPath: 'Sub/播客 第一期.wav',
           fileSize: 400044,
@@ -274,15 +292,17 @@ await L(`logic.playTrackAt(arg);`, afterFile.trackId);
 const resumedA = await waitFor(`const a = document.getElementById('player-audio'); return a.currentTime >= 11.5;`, 5000);
 check('switching back to native local track resumes from independent 12s bookmark', resumedA);
 
-// 6. 刷新文件夹：检测 1 首新增 + 1 首缺失
+// 6. 刷新文件夹：检测 1 首新增 + 1 首缺失（同时保留通过 docKey 合并进来的江南）
 await page.evaluate(() => {
   window.__nativeState.scanFolderResult = {
     permissionDenied: false,
     folderName: 'Music',
     tracks: [
       window.__nativeState.pickFolderResult.tracks[0],
+      window.__nativeState.pickFolderResult.tracks[1],
       {
         contentUri: 'content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2FNewTrack.wav',
+        docKey: 'com.android.externalstorage.documents::primary:Music/NewTrack.wav',
         fileName: '陈奕迅 - 十年.wav',
         relPath: '陈奕迅 - 十年.wav',
         fileSize: 400044,

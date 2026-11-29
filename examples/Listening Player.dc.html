@@ -3572,7 +3572,7 @@ class Component extends DCLogic {
 
       // 真正有播放进度了：这次加载没卡死，清掉守护计时器/加载中状态/失败计数。用 trackId 判断
       // 而不是"清了就清"，防止一个已经过期（曲目已被切走）的旧计时器误清了新曲目正在等待的加载状态
-      if (t > 0 && this._loadWatchdogTrackId != null && this._loadWatchdogTrackId === this.state.currentId) {
+      if (t > 0 && this._mediaSourceToken === this._loadToken && this._loadWatchdogTrackId != null && this._loadWatchdogTrackId === this.state.currentId) {
         clearTimeout(this._loadWatchdogTimer);
         this._loadWatchdogTimer = null;
         this._loadWatchdogTrackId = null;
@@ -4104,7 +4104,7 @@ class Component extends DCLogic {
         ? [records, folders]
         : await Promise.all([LA.store.listTracks(), LA.store.listFolders()]);
       const treeUris = flds.filter(f => f && f.treeUri).map(f => f.treeUri);
-      const fileUris = recs.filter(r => r && r.storageMode === 'native-uri' && r.contentUri && !r.folderId).map(r => r.contentUri);
+      const fileUris = recs.filter(r => r && r.storageMode === 'native-uri' && r.contentUri && (!r.folderId || !/\/tree\//.test(r.contentUri))).map(r => r.contentUri);
       if (treeUris.length || fileUris.length) {
         const res = await nativeCall('AppShell', 'checkLocalPermissions', { treeUris, fileUris }).catch(() => null);
         if (res && res.needsPermission) needs = true;
@@ -4348,9 +4348,14 @@ class Component extends DCLogic {
     if (!LA || !Array.isArray(items) || !items.length) return { added: 0, updated: 0 };
     const existing = await LA.store.listTracks();
     const byUri = new Map();
+    const byDocKey = new Map();
     const bySig = new Map();
     for (const r of existing) {
-      if (r.storageMode === 'native-uri' && r.contentUri) byUri.set(r.contentUri, r);
+      if (r.storageMode === 'native-uri' && r.contentUri) {
+        byUri.set(r.contentUri, r);
+        const rDocKey = r.docKey || LA.extractNativeDocKey(r.contentUri);
+        if (rDocKey && !byDocKey.has(rDocKey)) byDocKey.set(rDocKey, r);
+      }
       if (r.signature) bySig.set(r.signature, r);
     }
     const toSave = [];
@@ -4365,10 +4370,14 @@ class Component extends DCLogic {
       const relPath = item.relPath || fileName;
       const scopedPath = folderId ? `${folderId}::${relPath}` : relPath;
       const sig = LA.makeLocalSignature(fileName, item.fileSize || 0, item.lastModified || 0, scopedPath);
-      let prev = byUri.get(item.contentUri) || null;
+      const docKey = item.docKey || LA.extractNativeDocKey(item.contentUri);
+      let prev = byUri.get(item.contentUri) || (docKey ? byDocKey.get(docKey) : null) || null;
       if (!prev) {
         const cand = bySig.get(sig);
-        if (cand && (cand.storageMode !== 'native-uri' || cand.contentUri === item.contentUri)) prev = cand;
+        const candDocKey = cand ? (cand.docKey || LA.extractNativeDocKey(cand.contentUri)) : '';
+        if (cand && (cand.storageMode !== 'native-uri' || cand.contentUri === item.contentUri || (docKey && candDocKey === docKey))) {
+          prev = cand;
+        }
       }
       const nextCoverBlob = item.coverBase64 ? LA.base64ToBlob(item.coverBase64, item.coverMime || 'image/jpeg') : null;
       const localId = prev ? prev.localId : ('loc_' + baseTime + '_' + i + '_' + Math.random().toString(36).slice(2, 6));
@@ -4385,6 +4394,7 @@ class Component extends DCLogic {
         signature: sig,
         storageMode: 'native-uri',
         contentUri: item.contentUri,
+        docKey: docKey || (prev && prev.docKey) || '',
         mimeType: item.mimeType || '',
         folderId: folderId || (prev && prev.folderId) || null,
         relPath,
@@ -4401,6 +4411,7 @@ class Component extends DCLogic {
       };
       toSave.push(rec);
       byUri.set(rec.contentUri, rec);
+      if (rec.docKey) byDocKey.set(rec.docKey, rec);
       bySig.set(sig, rec);
     }
 
@@ -4673,9 +4684,13 @@ class Component extends DCLogic {
         }
         const scannedTracks = Array.isArray(res.tracks) ? res.tracks : [];
         const foundUris = new Set(scannedTracks.map(t => t && t.contentUri).filter(Boolean));
+        const foundDocKeys = new Set(scannedTracks.map(t => t && (t.docKey || LA.extractNativeDocKey(t.contentUri))).filter(Boolean));
         for (const rec of existingTracks) {
-          if (rec.folderId === folder.folderId && rec.storageMode === 'native-uri' && !foundUris.has(rec.contentUri)) {
-            totalMissing++;
+          if (rec.folderId === folder.folderId && rec.storageMode === 'native-uri') {
+            const recDocKey = rec.docKey || LA.extractNativeDocKey(rec.contentUri);
+            if (!foundUris.has(rec.contentUri) && !(recDocKey && foundDocKeys.has(recDocKey))) {
+              totalMissing++;
+            }
           }
         }
         if (scannedTracks.length) {
@@ -4716,7 +4731,7 @@ class Component extends DCLogic {
     if (this.hasNativeLocalBridge()) {
       const [recs, flds] = await Promise.all([LA.store.listTracks(), LA.store.listFolders()]);
       const treeUris = flds.filter(f => f && f.treeUri).map(f => f.treeUri);
-      const fileUris = recs.filter(r => r && r.storageMode === 'native-uri' && r.contentUri && !r.folderId).map(r => r.contentUri);
+      const fileUris = recs.filter(r => r && r.storageMode === 'native-uri' && r.contentUri && (!r.folderId || !/\/tree\//.test(r.contentUri))).map(r => r.contentUri);
       const res = (treeUris.length || fileUris.length)
         ? await nativeCall('AppShell', 'checkLocalPermissions', { treeUris, fileUris }).catch(() => null)
         : { needsPermission: false };
@@ -6299,8 +6314,8 @@ class Component extends DCLogic {
     if (!a) return;
     const s = this.state;
     if (s.playing || (s.loadingTrackId != null && (!a.src || a.src === window.location.href))) {
-      if (s.loadingTrackId != null && (!a.src || a.src === window.location.href)) {
-        // 音源尚未装入（例如异步读取本地文件期间点暂停）：作废在途加载，避免读完后自行开始播放
+      if (!a.src || a.src === window.location.href) {
+        // 音源尚未装入（例如异步读取本地文件或原生流期间点暂停）：作废在途加载，避免读完后自行开始播放
         this.unloadAudio();
         this.patch({ loadingTrackId: null, playing: false });
       } else {

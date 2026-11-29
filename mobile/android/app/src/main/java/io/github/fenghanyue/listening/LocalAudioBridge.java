@@ -22,6 +22,7 @@ import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URLDecoder;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
@@ -47,7 +48,7 @@ import java.util.regex.Pattern;
  *    直接基于 ContentResolver + FileChannel.position() 提供标准 HTTP Range (206 Partial Content) 流式读取，
  *    零复制、零明文 HTTP、不走混杂内容，大体积 FLAC/M4A/WAV 拖拽进度秒响应。
  * 2. 提供 SAF 文件夹递归扫描（DocumentsContract，无额外依赖）、MediaMetadataRetriever 元数据与封面抽取、
- *    以及同目录同名 .lrc 多编码（UTF-8 / BOM / UTF-16 / GB18030）自动配对。
+ *    MP3/FLAC/OGG/M4A 有界内嵌歌词解析，以及同目录同名 .lrc 多编码（UTF-8 / BOM / UTF-16 / GB18030）自动配对。
  */
 public final class LocalAudioBridge {
 
@@ -55,6 +56,9 @@ public final class LocalAudioBridge {
     private static final int MAX_SCAN_DEPTH = 4;
     private static final int MAX_SCAN_FILES = 500;
     private static final int MAX_LRC_BYTES = 512 * 1024;
+    private static final int MAX_TAG_HEAD_BYTES = 512 * 1024;
+    private static final int MAX_TAG_EXTENDED_BYTES = 4 * 1024 * 1024;
+    private static final int MAX_TAG_TAIL_BYTES = 2 * 1024 * 1024;
     private static final int MAX_COVER_EDGE_PX = 512;
     private static final int MAX_COVER_RAW_BYTES = 128 * 1024;
     private static final Pattern FILENAME_SPLIT = Pattern.compile("^(.+?)\\s+[-–—]\\s+(.+)$");
@@ -601,9 +605,16 @@ public final class LocalAudioBridge {
             String decoded = readLrcUri(context, lrcDoc.uri);
             if (decoded != null && !decoded.trim().isEmpty()) lrc = decoded;
         }
+        if (lrc == null) {
+            String embedded = extractEmbeddedLyrics(context, doc.uri, doc.name, doc.mimeType);
+            if (embedded != null && !embedded.trim().isEmpty()) lrc = embedded;
+        }
+
+        String docKey = extractDocumentKey(doc.uri);
 
         JSObject item = new JSObject();
         item.put("contentUri", doc.uri.toString());
+        if (!docKey.isEmpty()) item.put("docKey", docKey);
         item.put("fileName", doc.name);
         item.put("relPath", doc.relPath);
         item.put("fileSize", doc.size);
@@ -619,6 +630,545 @@ public final class LocalAudioBridge {
             item.put("coverMime", coverMime != null ? coverMime : "image/jpeg");
         }
         return item;
+    }
+
+    /** 提取 SAF 文档稳定身份标识（authority::documentId），统一单选文件与目录扫描的同一文件 */
+    static String extractDocumentKey(Uri uri) {
+        if (uri == null) return "";
+        String authority = uri.getAuthority();
+        if (authority != null && !authority.isEmpty()) {
+            try {
+                String docId = DocumentsContract.getDocumentId(uri);
+                if (docId != null && !docId.isEmpty()) {
+                    return authority.toLowerCase(Locale.ROOT) + "::" + docId;
+                }
+            } catch (IllegalArgumentException ignored) {}
+        }
+        return extractDocumentKeyFromString(uri.toString());
+    }
+
+    static String extractDocumentKeyFromString(String uriStr) {
+        if (uriStr == null || !uriStr.startsWith("content://")) return "";
+        int restStart = "content://".length();
+        int pathStart = uriStr.indexOf('/', restStart);
+        if (pathStart <= restStart) return "";
+        String authority = uriStr.substring(restStart, pathStart).toLowerCase(Locale.ROOT);
+        String path = uriStr.substring(pathStart);
+        int q = path.indexOf('?');
+        if (q >= 0) path = path.substring(0, q);
+        int h = path.indexOf('#');
+        if (h >= 0) path = path.substring(0, h);
+        String[] segs = path.split("/");
+        for (int i = 0; i < segs.length - 1; i++) {
+            if ("document".equals(segs[i]) && !segs[i + 1].isEmpty()) {
+                return authority + "::" + percentDecode(segs[i + 1]);
+            }
+        }
+        return "";
+    }
+
+    private static String percentDecode(String s) {
+        try {
+            return URLDecoder.decode(s.replace("+", "%2B"), "UTF-8");
+        } catch (Exception e) {
+            return s;
+        }
+    }
+
+    /** 有界读取文件头/尾字节解析内嵌歌词（MP3 USLT / FLAC & OGG Vorbis LYRICS / M4A ©lyr），不把整首音频载入内存 */
+    private static String extractEmbeddedLyrics(Context context, Uri uri, String fileName, String mimeType) {
+        if (context == null || uri == null) return null;
+        String ext = fileExt(fileName);
+        if ("wav".equals(ext) || "aac".equals(ext) || "webm".equals(ext)) return null;
+        AssetFileDescriptor afd = null;
+        FileInputStream fis = null;
+        try {
+            afd = context.getContentResolver().openAssetFileDescriptor(uri, "r");
+            if (afd == null) return null;
+            long totalSize = resolveAssetSize(context, uri, afd);
+            long baseOffset = Math.max(0L, afd.getStartOffset());
+            fis = afd.createInputStream();
+            afd = null;
+
+            byte[] head = readUpTo(fis, MAX_TAG_HEAD_BYTES);
+            if (head.length == 0) return null;
+
+            // 若 ID3v2 标签含超大封面导致 USLT 在 512KB 之后，按标签声明长度补读（最高 4MB）
+            if (head.length == MAX_TAG_HEAD_BYTES && head.length >= 10 && head[0] == 'I' && head[1] == 'D' && head[2] == '3') {
+                int declaredEnd = 10 + synchsafe32(head, 6);
+                if (declaredEnd > head.length) {
+                    int cap = Math.min(declaredEnd, MAX_TAG_EXTENDED_BYTES);
+                    byte[] more = readUpTo(fis, cap - head.length);
+                    if (more.length > 0) head = concatBytes(head, more);
+                }
+            } else if (head.length == MAX_TAG_HEAD_BYTES && head.length >= 8 && head[0] == 'f' && head[1] == 'L' && head[2] == 'a' && head[3] == 'C') {
+                if (extractFlacLyrics(head) == null && !flacMetadataFinished(head)) {
+                    byte[] more = readUpTo(fis, MAX_TAG_EXTENDED_BYTES - head.length);
+                    if (more.length > 0) head = concatBytes(head, more);
+                }
+            }
+
+            String direct = extractEmbeddedLyricsFromBytes(head, null, fileName, mimeType);
+            if (direct != null) return direct;
+
+            // M4A/MP4 的 moov 位于文件尾部时，仅定位读取尾部 512KB
+            boolean isMp4Like = "m4a".equals(ext) || "mp4".equals(ext)
+                || (head.length >= 8 && head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p');
+            if (isMp4Like && totalSize > head.length) {
+                long tailStart = Math.max((long) head.length, totalSize - MAX_TAG_TAIL_BYTES);
+                int tailLen = (int) Math.min(MAX_TAG_TAIL_BYTES, totalSize - tailStart);
+                if (tailLen > 16) {
+                    boolean positioned = false;
+                    try {
+                        fis.getChannel().position(baseOffset + tailStart);
+                        positioned = true;
+                    } catch (IOException ignored) {
+                        long delta = tailStart - head.length;
+                        if (delta >= 0) {
+                            skipExact(fis, delta);
+                            positioned = true;
+                        }
+                    }
+                    if (positioned) {
+                        byte[] tail = readUpTo(fis, tailLen);
+                        return extractEmbeddedLyricsFromBytes(head, tail, fileName, mimeType);
+                    }
+                }
+            }
+            return null;
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            closeQuietly(fis);
+            closeQuietly(afd);
+        }
+    }
+
+    private static byte[] readUpTo(InputStream is, int maxBytes) throws IOException {
+        if (maxBytes <= 0) return new byte[0];
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(maxBytes, 65536));
+        byte[] buf = new byte[16384];
+        int remaining = maxBytes;
+        while (remaining > 0) {
+            int n = is.read(buf, 0, Math.min(buf.length, remaining));
+            if (n < 0) break;
+            if (n > 0) {
+                out.write(buf, 0, n);
+                remaining -= n;
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static byte[] concatBytes(byte[] a, byte[] b) {
+        byte[] out = new byte[a.length + b.length];
+        System.arraycopy(a, 0, out, 0, a.length);
+        System.arraycopy(b, 0, out, a.length, b.length);
+        return out;
+    }
+
+    private static void skipExact(InputStream is, long bytes) throws IOException {
+        long rem = bytes;
+        byte[] discard = new byte[8192];
+        while (rem > 0) {
+            long s = is.skip(rem);
+            if (s > 0) {
+                rem -= s;
+            } else {
+                int r = is.read(discard, 0, (int) Math.min(discard.length, rem));
+                if (r < 0) break;
+                rem -= r;
+            }
+        }
+    }
+
+    /** 纯字节内嵌歌词解析入口（JVM 单测可直接调用），支持 ID3v2 USLT / FLAC / OGG / MP4(含尾部 moov) */
+    static String extractEmbeddedLyricsFromBytes(byte[] head, byte[] tail, String fileName, String mimeType) {
+        if (head == null || head.length < 4) return null;
+        String ext = fileExt(fileName);
+        if (head.length >= 10 && head[0] == 'I' && head[1] == 'D' && head[2] == '3') {
+            String lrc = extractId3Uslt(head);
+            if (lrc != null) return lrc;
+        }
+        if (head[0] == 'f' && head[1] == 'L' && head[2] == 'a' && head[3] == 'C') {
+            String lrc = extractFlacLyrics(head);
+            if (lrc != null) return lrc;
+        }
+        if (head[0] == 'O' && head[1] == 'g' && head[2] == 'g' && head[3] == 'S') {
+            String lrc = extractOggLyrics(head);
+            if (lrc != null) return lrc;
+        }
+        boolean isMp4 = (head.length >= 8 && head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p')
+            || "m4a".equals(ext) || "mp4".equals(ext)
+            || (mimeType != null && mimeType.toLowerCase(Locale.ROOT).contains("mp4"));
+        if (isMp4) {
+            String lrc = extractMp4Lyrics(head, false);
+            if (lrc != null) return lrc;
+            if (tail != null && tail.length >= 16) {
+                return extractMp4Lyrics(tail, true);
+            }
+        }
+        return null;
+    }
+
+    static String extractId3Uslt(byte[] buf) {
+        if (buf == null || buf.length < 10 || buf[0] != 'I' || buf[1] != 'D' || buf[2] != '3') return null;
+        int ver = buf[3] & 0xff;
+        if (ver != 3 && ver != 4) return null;
+        int flags = buf[5] & 0xff;
+        boolean globalUnsync = (flags & 0x80) != 0;
+        int tagSize = synchsafe32(buf, 6);
+        int rawEnd = Math.min(buf.length, 10 + tagSize);
+
+        byte[] data = buf;
+        int pos = 10;
+        int end = rawEnd;
+        if (ver == 3 && globalUnsync) {
+            data = deunsync(buf, 10, rawEnd);
+            pos = 0;
+            end = data.length;
+        }
+        if ((flags & 0x40) != 0 && pos + 4 <= end) {
+            int extSize = (ver == 4) ? synchsafe32(data, pos) : readU32BE(data, pos);
+            pos += (ver == 4) ? Math.max(6, extSize) : (4 + Math.max(0, extSize));
+        }
+
+        String fallback = null;
+        while (pos + 10 <= end) {
+            if (data[pos] == 0) break;
+            int frameSize = (ver == 4) ? synchsafe32(data, pos + 4) : readU32BE(data, pos + 4);
+            if (frameSize <= 0 || pos + 10 + frameSize > end) break;
+            if (data[pos] == 'U' && data[pos + 1] == 'S' && data[pos + 2] == 'L' && data[pos + 3] == 'T') {
+                int fFlags2 = data[pos + 9] & 0xff;
+                int pStart = pos + 10;
+                int pEnd = pStart + frameSize;
+                byte[] frameData = data;
+                if (ver == 4 && ((fFlags2 & 0x02) != 0 || globalUnsync)) {
+                    frameData = deunsync(data, pStart, pEnd);
+                    pStart = 0;
+                    pEnd = frameData.length;
+                }
+                if (ver == 4 && (fFlags2 & 0x01) != 0) {
+                    pStart += 4;
+                }
+                String text = parseUsltPayload(frameData, pStart, pEnd);
+                if (text != null && !text.isEmpty()) {
+                    if (text.indexOf('[') >= 0) return text;
+                    if (fallback == null) fallback = text;
+                }
+            }
+            pos += 10 + frameSize;
+        }
+        return fallback;
+    }
+
+    private static String parseUsltPayload(byte[] data, int start, int end) {
+        if (end - start < 5) return null;
+        int enc = data[start] & 0xff;
+        int p = start + 4; // 1B encoding + 3B language
+        if (enc == 1 || enc == 2) {
+            while (p + 1 < end) {
+                if (data[p] == 0 && data[p + 1] == 0) {
+                    p += 2;
+                    break;
+                }
+                p += 2;
+            }
+        } else {
+            while (p < end && data[p] != 0) p++;
+            if (p < end) p++;
+        }
+        if (p >= end) return null;
+        String decoded = decodeId3Text(enc, data, p, end);
+        return cleanLyricsText(decoded);
+    }
+
+    private static String decodeId3Text(int enc, byte[] data, int start, int end) {
+        int len = Math.max(0, end - start);
+        if (len == 0) return "";
+        if (enc == 3) {
+            return stripBom(new String(data, start, len, StandardCharsets.UTF_8));
+        }
+        if (enc == 2) {
+            return stripBom(new String(data, start, len, StandardCharsets.UTF_16BE));
+        }
+        if (enc == 1) {
+            if (len >= 2 && (data[start] & 0xff) == 0xff && (data[start + 1] & 0xff) == 0xfe) {
+                return stripBom(new String(data, start + 2, len - 2, StandardCharsets.UTF_16LE));
+            }
+            if (len >= 2 && (data[start] & 0xff) == 0xfe && (data[start + 1] & 0xff) == 0xff) {
+                return stripBom(new String(data, start + 2, len - 2, StandardCharsets.UTF_16BE));
+            }
+            return stripBom(new String(data, start, len, StandardCharsets.UTF_16LE));
+        }
+        // enc == 0：优先严格 UTF-8，回退 GB18030，最后 ISO-8859-1
+        CharsetDecoder utf8 = StandardCharsets.UTF_8
+            .newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT);
+        try {
+            return stripBom(utf8.decode(ByteBuffer.wrap(data, start, len)).toString());
+        } catch (CharacterCodingException e) {
+            try {
+                return stripBom(new String(data, start, len, Charset.forName("GB18030")));
+            } catch (Exception ignored) {
+                return stripBom(new String(data, start, len, StandardCharsets.ISO_8859_1));
+            }
+        }
+    }
+
+    private static byte[] deunsync(byte[] src, int start, int end) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(0, end - start));
+        for (int i = start; i < end; i++) {
+            out.write(src[i]);
+            if ((src[i] & 0xff) == 0xff && i + 1 < end && src[i + 1] == 0x00) {
+                i++;
+            }
+        }
+        return out.toByteArray();
+    }
+
+    private static boolean flacMetadataFinished(byte[] buf) {
+        int pos = 4;
+        while (pos + 4 <= buf.length) {
+            int hdr = buf[pos] & 0xff;
+            boolean isLast = (hdr & 0x80) != 0;
+            int len = ((buf[pos + 1] & 0xff) << 16) | ((buf[pos + 2] & 0xff) << 8) | (buf[pos + 3] & 0xff);
+            pos += 4 + len;
+            if (pos > buf.length) return false;
+            if (isLast) return true;
+        }
+        return false;
+    }
+
+    static String extractFlacLyrics(byte[] buf) {
+        if (buf == null || buf.length < 8 || buf[0] != 'f' || buf[1] != 'L' || buf[2] != 'a' || buf[3] != 'C') return null;
+        int pos = 4;
+        while (pos + 4 <= buf.length) {
+            int hdr = buf[pos] & 0xff;
+            boolean isLast = (hdr & 0x80) != 0;
+            int type = hdr & 0x7f;
+            int len = ((buf[pos + 1] & 0xff) << 16) | ((buf[pos + 2] & 0xff) << 8) | (buf[pos + 3] & 0xff);
+            pos += 4;
+            if (pos + len > buf.length) break;
+            if (type == 4) {
+                return parseVorbisCommentsForLyrics(buf, pos, pos + len);
+            }
+            pos += len;
+            if (isLast) break;
+        }
+        return null;
+    }
+
+    static String extractOggLyrics(byte[] buf) {
+        if (buf == null || buf.length < 27 || buf[0] != 'O' || buf[1] != 'g' || buf[2] != 'g' || buf[3] != 'S') return null;
+        ByteArrayOutputStream payload = new ByteArrayOutputStream();
+        int pos = 0;
+        int pages = 0;
+        while (pos + 27 <= buf.length && pages < 64 && payload.size() < MAX_TAG_HEAD_BYTES) {
+            if (buf[pos] != 'O' || buf[pos + 1] != 'g' || buf[pos + 2] != 'g' || buf[pos + 3] != 'S') break;
+            int numSegs = buf[pos + 26] & 0xff;
+            if (pos + 27 + numSegs > buf.length) break;
+            int bodyLen = 0;
+            for (int i = 0; i < numSegs; i++) bodyLen += (buf[pos + 27 + i] & 0xff);
+            int bodyStart = pos + 27 + numSegs;
+            if (bodyStart + bodyLen > buf.length) break;
+            payload.write(buf, bodyStart, bodyLen);
+            pos = bodyStart + bodyLen;
+            pages++;
+        }
+        byte[] joined = payload.toByteArray();
+        int opusIdx = indexOfBytes(joined, new byte[] { 'O', 'p', 'u', 's', 'T', 'a', 'g', 's' });
+        if (opusIdx >= 0) {
+            return parseVorbisCommentsForLyrics(joined, opusIdx + 8, joined.length);
+        }
+        int vorbisIdx = indexOfBytes(joined, new byte[] { 0x03, 'v', 'o', 'r', 'b', 'i', 's' });
+        if (vorbisIdx >= 0) {
+            return parseVorbisCommentsForLyrics(joined, vorbisIdx + 7, joined.length);
+        }
+        return null;
+    }
+
+    private static String parseVorbisCommentsForLyrics(byte[] buf, int off, int end) {
+        if (off + 8 > end) return null;
+        int vendorLen = readU32LE(buf, off);
+        if (vendorLen < 0 || off + 4L + vendorLen + 4L > end) return null;
+        int p = off + 4 + vendorLen;
+        int count = readU32LE(buf, p);
+        p += 4;
+        if (count <= 0) return null;
+        int limit = Math.min(count, 2048);
+        String fallback = null;
+        for (int i = 0; i < limit && p + 4 <= end; i++) {
+            int len = readU32LE(buf, p);
+            p += 4;
+            if (len < 0 || p + len > end) break;
+            int eqOff = matchVorbisLyricsPrefix(buf, p, len);
+            if (eqOff > 0) {
+                String text = cleanLyricsText(new String(buf, p + eqOff, len - eqOff, StandardCharsets.UTF_8));
+                if (text != null && !text.isEmpty()) {
+                    if (text.indexOf('[') >= 0) return text;
+                    if (fallback == null) fallback = text;
+                }
+            }
+            p += len;
+        }
+        return fallback;
+    }
+
+    private static int matchVorbisLyricsPrefix(byte[] buf, int off, int len) {
+        if (matchesAsciiIgnoreCase(buf, off, len, "LYRICS=")) return 7;
+        if (matchesAsciiIgnoreCase(buf, off, len, "UNSYNCEDLYRICS=")) return 15;
+        return -1;
+    }
+
+    private static boolean matchesAsciiIgnoreCase(byte[] buf, int off, int len, String prefix) {
+        int plen = prefix.length();
+        if (len < plen) return false;
+        for (int i = 0; i < plen; i++) {
+            char c = (char) (buf[off + i] & 0xff);
+            if (Character.toUpperCase(c) != prefix.charAt(i)) return false;
+        }
+        return true;
+    }
+
+    static String extractMp4Lyrics(byte[] buf, boolean scanForMoov) {
+        if (buf == null || buf.length < 16) return null;
+        if (!scanForMoov) {
+            return walkMp4BoxesForLyrics(buf, 0, buf.length, 0);
+        }
+        for (int i = 4; i + 4 <= buf.length; i++) {
+            if (buf[i] == 'm' && buf[i + 1] == 'o' && buf[i + 2] == 'o' && buf[i + 3] == 'v') {
+                int boxStart = i - 4;
+                long size = readU32BEUnsigned(buf, boxStart);
+                if (size >= 8 && boxStart + size <= buf.length) {
+                    String found = walkMp4BoxesForLyrics(buf, boxStart + 8, (int) (boxStart + size), 1);
+                    if (found != null) return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String walkMp4BoxesForLyrics(byte[] buf, int start, int end, int depth) {
+        if (depth > 8 || start < 0 || end > buf.length) return null;
+        int pos = start;
+        while (pos + 8 <= end) {
+            long size = readU32BEUnsigned(buf, pos);
+            int hdrLen = 8;
+            if (size == 1) {
+                if (pos + 16 > end) break;
+                size = readU64BE(buf, pos + 8);
+                hdrLen = 16;
+            } else if (size == 0) {
+                size = end - pos;
+            }
+            if (size < hdrLen || pos + size > end) break;
+            int boxEnd = (int) (pos + size);
+            int t0 = buf[pos + 4] & 0xff;
+            int t1 = buf[pos + 5] & 0xff;
+            int t2 = buf[pos + 6] & 0xff;
+            int t3 = buf[pos + 7] & 0xff;
+
+            if (isFourCc(t0, t1, t2, t3, 'm', 'o', 'o', 'v')
+                || isFourCc(t0, t1, t2, t3, 'u', 'd', 't', 'a')
+                || isFourCc(t0, t1, t2, t3, 'i', 'l', 's', 't')) {
+                String found = walkMp4BoxesForLyrics(buf, pos + hdrLen, boxEnd, depth + 1);
+                if (found != null) return found;
+            } else if (isFourCc(t0, t1, t2, t3, 'm', 'e', 't', 'a')) {
+                // 标准 ISO FullBox meta 跳过 4 字节 version/flags；少数编码器省略该 4 字节时回退直接扫
+                String found = (pos + hdrLen + 4 < boxEnd)
+                    ? walkMp4BoxesForLyrics(buf, pos + hdrLen + 4, boxEnd, depth + 1)
+                    : null;
+                if (found != null) return found;
+                found = walkMp4BoxesForLyrics(buf, pos + hdrLen, boxEnd, depth + 1);
+                if (found != null) return found;
+            } else if (t0 == 0xa9 && t1 == 'l' && t2 == 'y' && t3 == 'r') {
+                String found = extractMp4DataAtomText(buf, pos + hdrLen, boxEnd);
+                if (found != null) return found;
+            }
+            pos = boxEnd;
+        }
+        return null;
+    }
+
+    private static String extractMp4DataAtomText(byte[] buf, int start, int end) {
+        int pos = start;
+        while (pos + 8 <= end) {
+            long size = readU32BEUnsigned(buf, pos);
+            int hdrLen = 8;
+            if (size == 1) {
+                if (pos + 16 > end) break;
+                size = readU64BE(buf, pos + 8);
+                hdrLen = 16;
+            } else if (size == 0) {
+                size = end - pos;
+            }
+            if (size < hdrLen || pos + size > end) break;
+            int boxEnd = (int) (pos + size);
+            if (buf[pos + 4] == 'd' && buf[pos + 5] == 'a' && buf[pos + 6] == 't' && buf[pos + 7] == 'a') {
+                int payloadStart = pos + hdrLen + 8; // 4B type indicator + 4B locale
+                if (payloadStart < boxEnd) {
+                    int typeInd = readU32BE(buf, pos + hdrLen);
+                    Charset cs = (typeInd == 2) ? StandardCharsets.UTF_16BE : StandardCharsets.UTF_8;
+                    String text = cleanLyricsText(new String(buf, payloadStart, boxEnd - payloadStart, cs));
+                    if (text != null && !text.isEmpty()) return text;
+                }
+            }
+            pos = boxEnd;
+        }
+        return null;
+    }
+
+    private static boolean isFourCc(int a, int b, int c, int d, char c0, char c1, char c2, char c3) {
+        return a == c0 && b == c1 && c == c2 && d == c3;
+    }
+
+    private static String cleanLyricsText(String s) {
+        if (s == null) return null;
+        String cleaned = stripBom(s).replace("\0", "").trim();
+        return cleaned.isEmpty() ? null : cleaned;
+    }
+
+    private static int synchsafe32(byte[] b, int off) {
+        return ((b[off] & 0x7f) << 21)
+            | ((b[off + 1] & 0x7f) << 14)
+            | ((b[off + 2] & 0x7f) << 7)
+            | (b[off + 3] & 0x7f);
+    }
+
+    private static int readU32BE(byte[] b, int off) {
+        return ((b[off] & 0xff) << 24)
+            | ((b[off + 1] & 0xff) << 16)
+            | ((b[off + 2] & 0xff) << 8)
+            | (b[off + 3] & 0xff);
+    }
+
+    private static long readU32BEUnsigned(byte[] b, int off) {
+        return readU32BE(b, off) & 0xffffffffL;
+    }
+
+    private static long readU64BE(byte[] b, int off) {
+        return ((readU32BEUnsigned(b, off)) << 32) | readU32BEUnsigned(b, off + 4);
+    }
+
+    private static int readU32LE(byte[] b, int off) {
+        return (b[off] & 0xff)
+            | ((b[off + 1] & 0xff) << 8)
+            | ((b[off + 2] & 0xff) << 16)
+            | ((b[off + 3] & 0xff) << 24);
+    }
+
+    private static int indexOfBytes(byte[] haystack, byte[] needle) {
+        if (haystack == null || needle == null || needle.length == 0 || haystack.length < needle.length) return -1;
+        outer:
+        for (int i = 0; i <= haystack.length - needle.length; i++) {
+            for (int j = 0; j < needle.length; j++) {
+                if (haystack[i + j] != needle[j]) continue outer;
+            }
+            return i;
+        }
+        return -1;
     }
 
     private static byte[] compressCoverIfNeeded(byte[] raw) {

@@ -845,6 +845,28 @@
     }
   }
 
+  // 从 Android SAF content:// URI 提取稳定的 authority::documentId，让单选文件与目录扫描的同一文件映射到同一身份
+  function extractNativeDocKey(uriStr) {
+    if (!uriStr || typeof uriStr !== 'string' || !uriStr.startsWith('content://')) return '';
+    const restStart = 'content://'.length;
+    const pathStart = uriStr.indexOf('/', restStart);
+    if (pathStart <= restStart) return '';
+    const authority = uriStr.slice(restStart, pathStart).toLowerCase();
+    let path = uriStr.slice(pathStart);
+    const q = path.indexOf('?');
+    if (q >= 0) path = path.slice(0, q);
+    const h = path.indexOf('#');
+    if (h >= 0) path = path.slice(0, h);
+    const segs = path.split('/');
+    for (let i = 0; i < segs.length - 1; i++) {
+      if (segs[i] === 'document' && segs[i + 1]) {
+        try { return `${authority}::${decodeURIComponent(segs[i + 1])}`; }
+        catch (e) { return `${authority}::${segs[i + 1]}`; }
+      }
+    }
+    return '';
+  }
+
   const api = {
     AUDIO_EXTS,
     LOCAL_PROGRESS_KEY,
@@ -865,6 +887,7 @@
     clearAllLocalProgress,
     makeLocalSignature,
     base64ToBlob,
+    extractNativeDocKey,
     scanDirectoryHandle,
     store: {
       listTracks,

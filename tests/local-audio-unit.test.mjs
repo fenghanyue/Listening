@@ -289,4 +289,13 @@ check('base64ToBlob decodes valid base64 into Blob with exact bytes and MIME, an
   && LA.base64ToBlob('!!!not-base64!!!', 'image/png') === null,
   { size: decodedBlob?.size, type: decodedBlob?.type });
 
+// ---- 11. extractNativeDocKey（安卓 SAF 单选文件与目录扫描同源身份去重） ----
+const sfUri = 'content://com.android.externalstorage.documents/document/primary%3AMusic%2FC%2B%2B%20%E6%99%B4%E5%A4%A9.mp3';
+const stUri = 'content://com.android.externalstorage.documents/tree/primary%3AMusic/document/primary%3AMusic%2FC%2B%2B%20%E6%99%B4%E5%A4%A9.mp3';
+check('extractNativeDocKey normalizes standalone and tree SAF URIs to the same authority::docId key',
+  LA.extractNativeDocKey(sfUri) === 'com.android.externalstorage.documents::primary:Music/C++ 晴天.mp3'
+  && LA.extractNativeDocKey(sfUri) === LA.extractNativeDocKey(stUri)
+  && LA.extractNativeDocKey('content://media/external/audio/media/42') === '',
+  { file: LA.extractNativeDocKey(sfUri), tree: LA.extractNativeDocKey(stUri) });
+
 process.exit(finish());
