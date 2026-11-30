@@ -131,6 +131,7 @@ const screensFor = (D) => {
     'playlist-menu': `logic.selectPlaylist('pl_2'); logic.toggleMenu('playlist');`,
     'playlist-empty': `logic.selectPlaylist('pl_3');`,
     'cached': `logic.selectPlaylist('__cached');`,
+    'local': `logic.selectPlaylist('__local');`,
     'settings': `logic.setPage('settings'); logic.patch({ online: false });`,
     'player-cover': `${PLAYER} logic.setMediaView('cover');`,
     'player-lyrics': `${PLAYER} logic.setMediaView('lyrics');`,
@@ -140,6 +141,7 @@ const screensFor = (D) => {
     'share': `logic.openShareModal();`,
     'import': `logic.openImportModal();`,
     'create': `logic.openCreateModal();`,
+    'release-notes': `logic.openReleaseNotes();`,
     // 底部的两种提示条：有新版本（电脑、手机都有）、锁屏后台放行（只在手机上出）
     'update-banner': `logic.patch({ updateInfo: { tag: 'v1.0.99' }, appVersion: '1.0.20' });`,
     'battery-hint': `logic.patch({ showBatteryHint: true });`,
@@ -339,8 +341,8 @@ for (const vp of VIEWPORTS) {
       && shots.playlist.nav.map(n => n.active).join() === 'false,true,false';
     check(`${tag}: topbar is 48px with the three labelled nav icons`, Math.round(home.topbar.h) === 48 && navOk, { h: home.topbar.h, nav: home.nav });
 
-    // 歌单只从顶栏的「歌单」进：只有歌单页上列着歌单（已缓存、喜欢的音乐和 3 个歌单），别的页上一行都没有
-    check(`${tag}: playlists are listed only on the playlists page`, shots.library.libRows === 5 && home.libRows === 0,
+    // 歌单只从顶栏的「歌单」进：只有歌单页上列着歌单（本机：已缓存、本地音频；我的歌单：喜欢的音乐和 3 个歌单），别的页上一行都没有
+    check(`${tag}: playlists are listed only on the playlists page`, shots.library.libRows === 6 && home.libRows === 0,
       { library: shots.library.libRows, search: home.libRows });
 
     // 分栏

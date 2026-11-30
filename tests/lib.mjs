@@ -2,6 +2,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const REPO_ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+export const CURRENT_RELEASE_ID = (fs.readFileSync(
+  path.join(REPO_ROOT, 'examples/Listening Player.dc.html'),
+  'utf8'
+).match(/const APP_RELEASE\s*=\s*\{[^}]*id:\s*'([^']+)'/) || [])[1] || '1.1.0';
 
 // tests/run.mjs 会起好本地服务器并传进来；单独跑某个测试时自己先 `PORT=4555 node server.mjs`
 export const BASE = process.env.BASE || 'http://localhost:4555/';
@@ -68,10 +75,13 @@ export function createChecker() {
 // Offline suites start with a fresh empty recommendation cache, avoiding the cold-start public playlist.
 // Recommendation suites exercise that request explicitly with controlled responses.
 export async function seedRecommendationCache(context, tracks = []) {
-  await context.addInitScript(items => {
+  await context.addInitScript(({ items, releaseId }) => {
     const key = 'listening-recommendations-v1';
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
       basic: { tracks: items, at: Date.now(), lastAttempt: Date.now() }, lastAutoAt: Date.now(),
     }));
-  }, tracks);
+    if (!localStorage.getItem('listening-seen-release-v1')) {
+      localStorage.setItem('listening-seen-release-v1', releaseId);
+    }
+  }, { items: tracks, releaseId: CURRENT_RELEASE_ID });
 }

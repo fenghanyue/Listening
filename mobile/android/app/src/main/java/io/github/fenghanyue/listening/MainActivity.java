@@ -7,6 +7,10 @@ import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
+import android.webkit.ServiceWorkerClient;
+import android.webkit.ServiceWorkerController;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import androidx.activity.EdgeToEdge;
 import androidx.activity.SystemBarStyle;
@@ -17,6 +21,7 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebViewClient;
 import com.getcapacitor.WebViewListener;
 import java.util.Locale;
 
@@ -54,6 +59,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(AppShellPlugin.class);
         super.onCreate(savedInstanceState);
+        installLocalAudioInterceptor();
         requestNotificationPermissionIfNeeded();
 
         // Android 15 起系统强制 edge-to-edge，更早的版本要自己打开。状态栏和导航栏都设成透明、配深色图标——
@@ -93,6 +99,35 @@ public class MainActivity extends BridgeActivity {
                 }
             }
         );
+    }
+
+    /** 拦截同源 /__local_audio__/<id> 请求，由 LocalAudioBridge 提供标准 HTTP 206 Range 零复制音频流 */
+    private void installLocalAudioInterceptor() {
+        if (bridge == null) return;
+        bridge.setWebViewClient(
+            new BridgeWebViewClient(bridge) {
+                @Override
+                public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                    WebResourceResponse local = LocalAudioBridge.interceptRequest(getApplicationContext(), request);
+                    if (local != null) return local;
+                    return super.shouldInterceptRequest(view, request);
+                }
+            }
+        );
+        try {
+            ServiceWorkerController.getInstance().setServiceWorkerClient(
+                new ServiceWorkerClient() {
+                    @Override
+                    public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
+                        WebResourceResponse local = LocalAudioBridge.interceptRequest(getApplicationContext(), request);
+                        if (local != null) return local;
+                        return bridge.getLocalServer() != null ? bridge.getLocalServer().shouldInterceptRequest(request) : null;
+                    }
+                }
+            );
+        } catch (Exception ignored) {
+            // 部分旧系统 WebView 若不支持 ServiceWorkerController，BridgeWebViewClient 仍正常拦截
+        }
     }
 
     /** Android 13 起首次启动且未授权时弹一次系统通知权限框，避免媒体播放通知被系统默认拦掉，之后不再反复打扰 */
