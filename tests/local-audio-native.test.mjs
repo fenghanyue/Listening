@@ -323,11 +323,19 @@ check('refreshLocalFolders scans SAF tree, imports new tracks, and reports missi
   afterRefresh.count === 4 && afterRefresh.hasNew && /1/.test(afterRefresh.toast || ''),
   afterRefresh);
 
-// 7. 为单曲手动导入 .lrc 歌词（走 AppShell.pickLocalLrc）
+// 7. 为单曲手动导入 .lrc 歌词（走 AppShell.pickLocalLrc），且刷新文件夹带回旧内嵌歌词时不覆盖手导歌词
 await L(`return logic.importLrcForTrack(arg);`, trackB.id);
 await page.waitForTimeout(200);
-const lrcUpdated = await L(`const t = logic.state.queue.find(x => x.id === arg); return !!(t && t.lrc && t.lrc.includes('对这个世界'));`, trackB.id);
-check('importLrcForTrack uses AppShell.pickLocalLrc and persists synced lyrics', lrcUpdated);
+await page.evaluate(() => {
+  window.__nativeState.scanFolderResult.tracks[1] = {
+    ...window.__nativeState.scanFolderResult.tracks[1],
+    lrc: '[00:00.00]旧内嵌歌词不应覆盖手导版本',
+  };
+});
+await L(`return logic.refreshLocalFolders();`);
+await page.waitForTimeout(200);
+const lrcPreserved = await L(`const t = logic.state.queue.find(x => x.id === arg); return !!(t && t.lrc && t.lrc.includes('对这个世界') && !t.lrc.includes('旧内嵌'));`, trackB.id);
+check('importLrcForTrack persists manual lyrics and folder refresh preserves them over embedded lyrics', lrcPreserved);
 
 // 8. 权限失效横幅 + 重新授权 + 播放时权限失效/缺失保护
 await page.evaluate(() => {
@@ -355,18 +363,39 @@ check('missing native SAF URI stops previous audio and reports localFileMissing'
   missingState.playing === false && missingState.paused === true && /移动|删除/.test(missingState.toast || ''),
   missingState);
 
-// 9. 移出单曲与清空列表释放原生流句柄
+// 9. 移出单曲 + 清空列表（验证清空等待期间切到在线曲目不被误重置）并释放原生流句柄
 await page.evaluate(() => { window.__nativeState.prepareOverride = null; });
 await L(`return logic.removeLocalTrack(arg);`, trackB.id);
 const relSingle = (await calls('AppShell', 'releaseLocalStreams')).slice(-1)[0];
-await L(`return logic.clearLocalLibrary();`);
+const clearSwitchRes = await L(`
+  return (async () => {
+    const LA = window.ListeningLocalAudio;
+    const online1 = { id: 9101, uid: 'netease-9101', source: 'netease', songid: '9101', title: 'Online One', artist: 'A', duration: 120 };
+    const online2 = { id: 9102, uid: 'netease-9102', source: 'netease', songid: '9102', title: 'Online Two', artist: 'B', duration: 120 };
+    logic.patch(s => ({ queue: [...s.queue, online1, online2], playOrder: [online1.id, online2.id, ...s.playOrder], currentId: arg, playing: true }));
+    await new Promise(r => setTimeout(r, 30));
+    const origClear = LA.store.clearAll;
+    let releaseClear;
+    LA.store.clearAll = () => new Promise(resolve => { releaseClear = () => origClear().then(resolve); });
+    const p = logic.clearLocalLibrary();
+    await new Promise(r => setTimeout(r, 30));
+    // 清空进行中切换到队列里的在线曲目 online2
+    logic.patch({ currentId: online2.id, playing: true });
+    await new Promise(r => setTimeout(r, 30));
+    releaseClear();
+    await p;
+    LA.store.clearAll = origClear;
+    return { currentId: logic.state.currentId, playing: logic.state.playing, localCount: logic.state.localTrackIds.length };
+  })();
+`, afterFile.trackId);
 const relAll = (await calls('AppShell', 'releaseLocalStreams')).slice(-1)[0];
-const finalCount = await L(`return logic.state.localTrackIds.length;`);
-check('removeLocalTrack and clearLocalLibrary release native streams via AppShell.releaseLocalStreams',
+check('removeLocalTrack and clearLocalLibrary release native streams and preserve online track switched mid-clear',
   relSingle && Array.isArray(relSingle.options.localIds) && relSingle.options.localIds.includes(trackB.songid)
   && relAll && relAll.options.clearAll === true
-  && finalCount === 0,
-  { relSingle: relSingle?.options, relAll: relAll?.options, finalCount });
+  && clearSwitchRes.localCount === 0
+  && clearSwitchRes.currentId === 9102
+  && clearSwitchRes.playing === true,
+  { relSingle: relSingle?.options, relAll: relAll?.options, clearSwitchRes });
 
 check('zero page errors during Android native local audio suite', errors.length === 0, errors);
 

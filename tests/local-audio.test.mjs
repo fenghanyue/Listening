@@ -467,5 +467,46 @@ check('identically named/sized files in different folders remain separate while 
   && crossFolder.r3.added === 0 && crossFolder.r3.updated === 1 && crossFolder.total === 2
   && crossFolder.folders.join(',') === 'fld_A,fld_B', crossFolder);
 
+// 13. Codex 回归：手动导入歌词后刷新文件夹，保留手导歌词不被内嵌或同目录自动歌词覆盖
+const manualLrcKeep = await L2(`return (async () => {
+  const LA = window.ListeningLocalAudio;
+  const origList = LA.store.listTracks;
+  const origPut = LA.store.putTracks;
+  const origListF = LA.store.listFolders;
+  const origCheck = LA.store.checkAnyPermissionNeeded;
+  const mem = new Map();
+  LA.store.listTracks = async () => [...mem.values()];
+  LA.store.putTracks = async (items) => { for (const it of items) mem.set(it.localId, it); };
+  LA.store.listFolders = async () => [];
+  LA.store.checkAnyPermissionNeeded = async () => false;
+  try {
+    const wavBytes = new Uint8Array(arg);
+    const h = {
+      kind: 'file', name: '01.wav', _id: 'manual-lrc-file',
+      async getFile() { return new File([wavBytes], '01.wav', { type: 'audio/wav', lastModified: 1234 }); },
+      async isSameEntry(other) { return !!other && other._id === 'manual-lrc-file'; },
+    };
+    const sidecarLrc = {
+      kind: 'file', name: '01.lrc',
+      async getFile() { return new File(['[00:00.00]自动扫描旧歌词'], '01.lrc', { type: 'text/plain' }); },
+    };
+    const lrcMap = new Map([['::01', sidecarLrc]]);
+    await logic.importLocalHandles([{ handle: h, name: '01.wav', relDir: '', relPath: '01.wav' }], lrcMap, { folderId: 'fld_M', silent: true });
+    const rec = [...mem.values()][0];
+    rec.lrc = '[00:01.00]用户手导修正歌词';
+    rec.lrcSource = 'manual';
+    await logic.importLocalHandles([{ handle: h, name: '01.wav', relDir: '', relPath: '01.wav' }], lrcMap, { folderId: 'fld_M', silent: true });
+    const after = [...mem.values()][0];
+    return { lrc: after.lrc, lrcSource: after.lrcSource };
+  } finally {
+    LA.store.listTracks = origList;
+    LA.store.putTracks = origPut;
+    LA.store.listFolders = origListF;
+    LA.store.checkAnyPermissionNeeded = origCheck;
+  }
+})();`, wavA);
+check('importLocalHandles preserves manually imported lyrics across folder refresh',
+  manualLrcKeep.lrc === '[00:01.00]用户手导修正歌词' && manualLrcKeep.lrcSource === 'manual', manualLrcKeep);
+
 await browser.close();
 process.exit(finish());

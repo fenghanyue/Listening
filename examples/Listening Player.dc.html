@@ -4389,6 +4389,8 @@ class Component extends DCLogic {
       }
       if (prev) updated++; else added++;
       const fallbackMeta = LA.parseFilenameMeta(fileName);
+      const keepManualLrc = !!(prev && prev.lrcSource === 'manual' && prev.lrc && prev.lrc.trim());
+      const incomingLrc = (item.lrc && item.lrc.trim()) ? item.lrc : null;
       const rec = {
         localId,
         signature: sig,
@@ -4405,7 +4407,8 @@ class Component extends DCLogic {
         artist: (item.artist && item.artist.trim()) ? item.artist.trim() : (fallbackMeta.artist || ''),
         album: (item.album && item.album.trim()) ? item.album.trim() : '',
         duration: (Number(item.duration) > 0 ? Number(item.duration) : 0) || (prev && prev.duration) || 0,
-        lrc: (item.lrc && item.lrc.trim()) ? item.lrc : ((prev && prev.lrc) || null),
+        lrc: keepManualLrc ? prev.lrc : (incomingLrc || (prev && prev.lrc) || null),
+        lrcSource: keepManualLrc ? 'manual' : (incomingLrc ? 'auto' : ((prev && prev.lrcSource) || null)),
         coverBlob: nextCoverBlob || (prev && prev.coverBlob) || null,
         addedAt: prev ? prev.addedAt : (baseTime + (items.length - i)),
       };
@@ -4445,7 +4448,7 @@ class Component extends DCLogic {
       if (!item || !item.name || !item.lrc || !item.lrc.trim()) continue;
       const rec = byStem.get(LA.fileBaseKey(item.name));
       if (!rec) continue;
-      await LA.store.updateTrackMeta(rec.localId, { lrc: item.lrc });
+      await LA.store.updateTrackMeta(rec.localId, { lrc: item.lrc, lrcSource: 'manual' });
       matched++;
     }
     if (matched) {
@@ -4473,7 +4476,7 @@ class Component extends DCLogic {
       if (!rec) continue;
       const text = LA.decodeLrcBytes(await file.arrayBuffer());
       if (!text.trim()) continue;
-      await LA.store.updateTrackMeta(rec.localId, { lrc: text });
+      await LA.store.updateTrackMeta(rec.localId, { lrc: text, lrcSource: 'manual' });
       matched++;
     }
     await this.loadLocalLibrary();
@@ -4528,15 +4531,18 @@ class Component extends DCLogic {
         if (cand && !canCompareHandle) prev = cand;
       }
       const tags = await LA.parseAudioFile(file, file.name);
-      let lrc = tags.lrc || (prev && prev.lrc) || null;
+      const keepManualLrc = !!(prev && prev.lrcSource === 'manual' && prev.lrc && prev.lrc.trim());
+      let autoLrc = tags.lrc || null;
       const lrcHandle = lrcByDirAndStem.get(`${item.relDir || ''}::${LA.fileBaseKey(file.name)}`);
       if (lrcHandle) {
         try {
           const lf = await lrcHandle.getFile();
           const decoded = LA.decodeLrcBytes(await lf.arrayBuffer());
-          if (decoded.trim()) lrc = decoded;
+          if (decoded.trim()) autoLrc = decoded;
         } catch (e) {}
       }
+      const lrc = keepManualLrc ? prev.lrc : (autoLrc || (prev && prev.lrc) || null);
+      const lrcSource = keepManualLrc ? 'manual' : (autoLrc ? 'auto' : ((prev && prev.lrcSource) || null));
       const localId = prev ? prev.localId : ('loc_' + baseTime + '_' + i + '_' + Math.random().toString(36).slice(2, 6));
       if (prev) updated++; else added++;
       const rec = {
@@ -4554,6 +4560,7 @@ class Component extends DCLogic {
         album: tags.album,
         duration: tags.duration || (prev && prev.duration) || 0,
         lrc,
+        lrcSource,
         coverBlob: tags.coverBlob || (prev && prev.coverBlob) || null,
         addedAt: prev ? prev.addedAt : (baseTime + (entries.length - i)),
       };
@@ -4609,14 +4616,17 @@ class Component extends DCLogic {
       const sig = LA.makeLocalSignature(file.name, file.size, file.lastModified, file.webkitRelativePath || file.name);
       const prev = bySig.get(sig);
       const tags = await LA.parseAudioFile(file, file.name);
-      let lrc = tags.lrc || (prev && prev.lrc) || null;
+      const keepManualLrc = !!(prev && prev.lrcSource === 'manual' && prev.lrc && prev.lrc.trim());
+      let autoLrc = tags.lrc || null;
       const lrcFile = lrcByStem.get(LA.fileBaseKey(file.name));
       if (lrcFile) {
         try {
           const decoded = LA.decodeLrcBytes(await lrcFile.arrayBuffer());
-          if (decoded.trim()) lrc = decoded;
+          if (decoded.trim()) autoLrc = decoded;
         } catch (e) {}
       }
+      const lrc = keepManualLrc ? prev.lrc : (autoLrc || (prev && prev.lrc) || null);
+      const lrcSource = keepManualLrc ? 'manual' : (autoLrc ? 'auto' : ((prev && prev.lrcSource) || null));
       const localId = prev ? prev.localId : ('loc_' + baseTime + '_' + i + '_' + Math.random().toString(36).slice(2, 6));
       if (prev) updated++; else added++;
       toSave.push({
@@ -4634,6 +4644,7 @@ class Component extends DCLogic {
         album: tags.album,
         duration: tags.duration || (prev && prev.duration) || 0,
         lrc,
+        lrcSource,
         coverBlob: tags.coverBlob || (prev && prev.coverBlob) || null,
         addedAt: prev ? prev.addedAt : (baseTime + (audioFiles.length - i)),
       });
@@ -4832,7 +4843,7 @@ class Component extends DCLogic {
         if (!res || res.canceled) return;
         const text = typeof res.lrc === 'string' ? res.lrc : '';
         if (!text.trim()) { this.showToast(tr('localLrcFailed')); return; }
-        await LA.store.updateTrackMeta(track.songid, { lrc: text });
+        await LA.store.updateTrackMeta(track.songid, { lrc: text, lrcSource: 'manual' });
         track.lrc = text;
         this.patch(s => ({ queue: [...s.queue] }));
         if (this.state.currentId === track.id) this.parseAndSetLyrics(text, track.id);
@@ -4847,7 +4858,7 @@ class Component extends DCLogic {
     try {
       const text = LA.decodeLrcBytes(await files[0].arrayBuffer());
       if (!text.trim()) throw new Error('empty lrc');
-      await LA.store.updateTrackMeta(track.songid, { lrc: text });
+      await LA.store.updateTrackMeta(track.songid, { lrc: text, lrcSource: 'manual' });
       track.lrc = text;
       this.patch(s => ({ queue: [...s.queue] }));
       if (this.state.currentId === track.id) this.parseAndSetLyrics(text, track.id);
@@ -4914,7 +4925,7 @@ class Component extends DCLogic {
     this.patch({
       playOrder: nextOrder,
       localResumeMap: nextMap,
-      ...(wasLocalCurrent || stillLocalCurrent ? { currentId: nextOrder[0] ?? null, currentTime: 0, playing: false, loadingTrackId: null, lyrics: [], lyricsTrackId: null, lyricsLoading: false, exportReady: false } : {}),
+      ...(stillLocalCurrent ? { currentId: nextOrder[0] ?? null, currentTime: 0, playing: false, loadingTrackId: null, lyrics: [], lyricsTrackId: null, lyricsLoading: false, exportReady: false } : {}),
     });
     await this.loadLocalLibrary();
     this.persist();
