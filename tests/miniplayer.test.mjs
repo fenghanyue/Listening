@@ -1,5 +1,6 @@
 // 迷你播放器（不联网）：电脑上的 Chrome / Edge 点音量那一排的按钮，播放器单独弹成一个浮在所有窗口最上面的小窗
-// （Document Picture-in-Picture）。420×100，不放歌词；一排六个键都管用、跟着主页面的状态走；播放队列弹在播放器下面，
+// （Document Picture-in-Picture）。默认进入 420×72 左右分栏歌词态（左栏 204 放迷你封面、歌名与七个键，右栏 216 放三行居中滚词）；
+// 点「词 / LYR」可切回 420×100 普通态，再点回到分栏歌词态；播放队列（420×420）与歌词态互斥，弹在播放器下面，
 // 每行能上移 / 下移 / 移出；跟着主题换黑白、跟着界面语言换中英文；「回到网页」关掉小窗。startTrack 换成只记一笔的假函数。
 // 注意两点：
 // - 不能用 page.route / ctx.route 拦请求：Playwright 一拦，搬到小窗里的样式表就加载不出来（图标变成一串英文）。
@@ -28,18 +29,27 @@ const L = logicDriver(page);
 const T = (id, title, artist, album) => ({ id, songid: String(7000 + id), title, artist, album, source: 'netease', duration: 200, cover: null });
 const TRACKS = [T(1, '第一首', '歌手甲', '专辑一'), T(2, '第二首', '歌手乙', '专辑二'), T(3, '第三首', '歌手丙', ''), T(4, '第四首', '歌手丁', ''),
   ...[5, 6, 7, 8, 9, 10, 11, 12].map(i => T(i, `第${i}首`, '歌手', ''))];
+const SAMPLE_LYRICS = [
+  { time: 0, text: '午后的风轻轻吹过窗台' },
+  { time: 5, text: '屏幕上跳动着熟悉的节拍' },
+  { time: 10, text: '这句故意写得特别特别长用来测试单行末尾省略号截断效果' },
+  { time: 15, text: '红字稳稳停在视觉中心' },
+  { time: 20, text: '切去别的软件也一直置顶' },
+];
 
-// 每一段从同一份数据开始：曲库 12 首，播放队列前 4 首，暂停在第二首的第 10 秒。去补歌词的只记个数（小窗不放歌词，不该去补）
+// 每一段从同一份数据开始：曲库 12 首，播放队列前 4 首，暂停在第二首的第 10 秒。去补歌词的只记个数
 const seed = (opt = {}) => L(`
   logic.__started = [];
   logic.startTrack = function (t, at) { logic.__started.push(t.id); logic.patch({ currentId: t.id, currentTime: at || 0, playing: true }); };
   logic.__lyricsAsked = 0;
+  logic._lyricsShownFor = null;
   logic.ensureLyricsForCurrent = function () { logic.__lyricsAsked++; };
   logic.prefetchTrack = async function () {}; // 真放起来时会预取下一首（要联网）
   logic.patch({
     page: 'search', openMenu: null, rightPanel: 'browse', mediaView: 'cover', toast: null, theme: 'light',
-    queue: arg.tracks, playOrder: arg.order || [1, 2, 3, 4], currentId: arg.current ?? 2, currentTime: 10, playing: false, playMode: 0,
-    online: true, offlineOnly: false, lyrics: [], lyricsTrackId: null, lyricsLoading: false, loadingTrackId: null,
+    queue: arg.tracks, playOrder: arg.order || [1, 2, 3, 4], currentId: arg.current ?? 2, currentTime: arg.currentTime ?? 10, playing: false, playMode: 0,
+    online: true, offlineOnly: false,
+    lyrics: arg.lyrics ?? [], lyricsTrackId: arg.lyricsTrackId ?? null, lyricsLoading: !!arg.lyricsLoading, loadingTrackId: null,
   });
 `, { tracks: TRACKS, ...opt });
 const wait = (ms) => page.waitForTimeout(ms);
@@ -59,15 +69,31 @@ const view = (mp) => mp.evaluate(() => {
   // 下面那一排键：按顺序记下是哪个键、在哪儿
   const ctrls = [...document.querySelectorAll('.sw-mp-ctrls > button')].map(b => ({ act: b.getAttribute('data-act'), ...r(b) }));
   const listIcon = $('[data-act="list"] .ms');
+  const lyBtn = $('[data-act="lyrics"]');
+  const lyPanel = $('.sw-mp-lypanel');
+  const lyView = $('.sw-mp-lyview');
+  const lyEmpty = $('.sw-mp-lyempty');
+  const lyRows = [...document.querySelectorAll('.sw-mp-ly')].map(row => {
+    const span = row.querySelector('span');
+    return {
+      text: row.textContent, cur: row.classList.contains('is-cur'), ...r(row),
+      ellipsis: span ? (span.scrollWidth > span.clientWidth && getComputedStyle(span).textOverflow === 'ellipsis') : false,
+    };
+  });
   return {
     theme: document.documentElement.getAttribute('data-app-theme'), bg: getComputedStyle(document.body).backgroundColor,
     title: $('.sw-mp-t').textContent, artist: $('.sw-mp-a').textContent, cover: $('.sw-mp-cover').textContent, coverBox: r($('.sw-mp-cover')),
-    lyricLine: !!$('.sw-mp-ly'), metaButtons: document.querySelectorAll('.sw-mp-meta button').length,
-    ctrls, row: r($('.sw-mp-ctrls')), listIcon: [listIcon.textContent, getComputedStyle(listIcon).transform],
+    metaButtons: document.querySelectorAll('.sw-mp-meta button').length,
+    ctrls, row: r($('.sw-mp-ctrls')), leftBox: r($('.sw-mp-left')), listIcon: [listIcon.textContent, getComputedStyle(listIcon).transform],
     play: [$('[data-act="play"] .ms').textContent, $('[data-act="play"]').getAttribute('aria-label'), $('[data-act="play"]').disabled],
     mode: [$('[data-act="mode"] .ms').textContent, $('[data-act="mode"]').getAttribute('aria-label'), $('[data-act="mode"]').className],
+    lyricsBtn: [lyBtn.textContent, lyBtn.getAttribute('aria-label'), lyBtn.classList.contains('is-on'), lyBtn.getAttribute('aria-pressed')],
     stepDisabled: [$('[data-act="prev"]').disabled, $('[data-act="next"]').disabled],
+    lyricsOpen: document.body.classList.contains('is-lyrics'),
     list: document.body.classList.contains('is-list'), listBtnOn: $('[data-act="list"]').classList.contains('is-on'),
+    lyPanelBox: r(lyPanel), lyPanelVisible: getComputedStyle(lyPanel).display !== 'none',
+    lyViewBox: r(lyView), lyEmpty: lyPanel.classList.contains('is-empty'), lyEmptyText: lyEmpty.textContent,
+    lyEmptyPulsing: lyEmpty.classList.contains('is-pulsing'), lyRows,
     rows: [...document.querySelectorAll('.sw-mp-row')].map(row => ({
       id: Number(row.getAttribute('data-id')), cur: row.classList.contains('is-current'),
       up: row.querySelector('[data-act="up"]').disabled, down: row.querySelector('[data-act="down"]').disabled,
@@ -109,53 +135,139 @@ check('mini player button sits in the volume row', await btn.isVisible() && (awa
 
 // ---- 打开：没界面的 Chromium 开出来的小窗跟主窗口一样高，就像上回开着播放队列关掉的窗口 → 队列直接展开 ----
 let mp = await openMini();
-let st = await L(`return { open: logic.state.miniPlayerOpen, list: logic._mpListOpen };`);
-check('a tall window (closed last time with the queue open) reopens with the queue showing',
-  st.open && st.list && (await view(mp)).list && (await btn.getAttribute('class')).includes('is-on'), st);
+let st = await L(`return { open: logic.state.miniPlayerOpen, list: logic._mpListOpen, lyrics: logic._mpLyricsOpen };`);
+check('a tall window (closed last time with the queue open) reopens with the queue showing (not lyrics)',
+  st.open && st.list && !st.lyrics && (await view(mp)).list && (await btn.getAttribute('class')).includes('is-on'), st);
 await btn.click();
 const gone = await closed(mp);
 await wait(100);
 st = { gone, open: await L(`return logic.state.miniPlayerOpen;`), cls: await btn.getAttribute('class') };
 check('the button closes it again', st.gone && !st.open && st.cls.includes('is-dim'), st);
 
-// 再开一次，这回让小窗报告自己是平常的 100 高；顺便记下页面要的窗口参数
+// ---- 默认打开：420×72 左右分栏歌词态，自动补拉歌词 ----
+await seed();
 await page.evaluate(() => {
   const orig = documentPictureInPicture.requestWindow.bind(documentPictureInPicture);
-  documentPictureInPicture.requestWindow = async (o) => { window.__mpOpts = o; const w = await orig(o); w.innerHeight = 100; return w; };
+  documentPictureInPicture.requestWindow = async (o) => { window.__mpOpts = o; const w = await orig(o); w.innerHeight = 72; return w; };
 });
 mp = await openMini();
-await mp.setViewportSize({ width: 420, height: 100 });
+await mp.setViewportSize({ width: 420, height: 72 });
 await wait(150);
 const opts = await page.evaluate(() => window.__mpOpts);
-check('asks for 420×100, hides Chrome\'s own back-to-tab button, lets Chrome reopen it where the user left it',
-  opts.width === 420 && opts.height === 100 && opts.disallowReturnToOpener === true && !('preferInitialWindowPlacement' in opts), opts);
+check('asks for 420×72, hides Chrome\'s own back-to-tab button, lets Chrome reopen it where the user left it',
+  opts.width === 420 && opts.height === 72 && opts.disallowReturnToOpener === true && !('preferInitialWindowPlacement' in opts), opts);
 let v = await view(mp);
-check('a normal-size window opens without the queue', !v.list && !(await L(`return logic._mpListOpen;`)), v.list);
-check('shows the current song: title, artist — album, cover letter; no lyric line',
-  v.title === '第二首' && v.artist === '歌手乙 — 专辑二' && v.cover === '第' && !v.lyricLine, v);
-// 一排六个键：播放模式、上一首、播放、下一首、播放队列、回到网页（最右边，歌名那一行里没有键了）；都在同一行，从左往右排
+check('opens directly in 420×72 split lyrics mode with queue closed and auto-fetches lyrics',
+  v.lyricsOpen && !v.list && v.body.w === 420 && v.body.h === 72 && v.player.h === 72
+  && v.leftBox.w === 204 && v.lyPanelVisible && v.lyPanelBox.w === 216 && v.lyPanelBox.h === 69
+  && (await L(`return logic.__lyricsAsked;`)) === 1,
+  { body: v.body, left: v.leftBox, panel: v.lyPanelBox, asked: await L(`return logic.__lyricsAsked;`) });
+const splitActs = v.ctrls.map(c => c.act).join();
+const splitOneRow = v.ctrls.every(c => Math.abs((c.y + c.h / 2) - (v.ctrls[0].y + v.ctrls[0].h / 2)) <= 0.5)
+  && v.ctrls.every((c, i) => i === 0 || c.x >= v.ctrls[i - 1].r - 0.5);
+check('split left column fits cover 22×22 and all 7 buttons cleanly on one row',
+  splitActs === 'mode,prev,play,next,lyrics,list,back' && splitOneRow && v.coverBox.w === 22 && v.coverBox.h === 22
+  && v.row.r <= 204 && v.ctrls.every(c => c.b <= 72 + 0.5) && v.lyricsBtn[0] === '词' && v.lyricsBtn[2] === true && v.lyricsBtn[3] === 'true',
+  { splitActs, splitOneRow, cover: v.coverBox, row: v.row, lyricsBtn: v.lyricsBtn });
+check('icons draw as icons (the icon font loaded in the small window) and none is hidden', v.wideIcons.length === 0 && v.hiddenIcons.length === 0, [...v.wideIcons, ...v.hiddenIcons]);
+check('every button has a screen-reader label', v.unlabeled.length === 0, v.unlabeled);
+
+// 右栏加载中与暂无歌词状态：窗口保持 420×72 不变
+await L(`logic.patch({ lyrics: [], lyricsTrackId: null, lyricsLoading: true });`);
+await wait(120);
+v = await view(mp);
+check('shows pulsing 歌词加载中… in right column while loading',
+  v.lyEmpty && v.lyEmptyText === '歌词加载中…' && v.lyEmptyPulsing && v.body.h === 72, v.lyEmptyText);
+await L(`logic.patch({ lyrics: [], lyricsTrackId: 2, lyricsLoading: false });`);
+await wait(120);
+v = await view(mp);
+check('shows steady 暂无歌词 in right column when unavailable',
+  v.lyEmpty && v.lyEmptyText === '暂无歌词' && !v.lyEmptyPulsing && v.body.h === 72, v.lyEmptyText);
+
+// 三行居中滚动歌词 + 超长句末尾省略号 + 纯展示不跳进度
+await L(`logic.patch({ lyrics: arg, lyricsTrackId: 2, lyricsLoading: false, currentTime: 10 });`, SAMPLE_LYRICS);
+await wait(500);
+v = await view(mp);
+const viewMid = v.lyViewBox.y + v.lyViewBox.h / 2;
+const curRow = v.lyRows[2];
+check('renders 3-line centered scrolling lyrics with long line truncated by ellipsis',
+  !v.lyEmpty && v.lyRows.length === 5 && curRow.cur && Math.abs((curRow.y + curRow.h / 2) - viewMid) <= 1.5
+  && v.lyRows[1].y >= v.lyViewBox.y - 1 && v.lyRows[3].b <= v.lyViewBox.b + 1 && curRow.ellipsis,
+  { viewMid, curRow, prev: v.lyRows[1], next: v.lyRows[3] });
+await shot(mp, 'lyrics');
+// 点击歌词行不改变播放时间
+await mp.click('.sw-mp-ly:nth-child(4)');
+await wait(80);
+check('clicking a lyric line does not seek playback', (await L(`return logic.state.currentTime;`)) === 10);
+// 播放进度推进到下一句时，当前句更新并重新居中
+await L(`logic.patch({ currentTime: 16 });`);
+await wait(500);
+v = await view(mp);
+check('advancing currentTime highlights and centers the next lyric line',
+  v.lyRows[3].cur && !v.lyRows[2].cur && Math.abs((v.lyRows[3].y + v.lyRows[3].h / 2) - (v.lyViewBox.y + v.lyViewBox.h / 2)) <= 1.5,
+  v.lyRows[3]);
+
+// 暗色主题与英文下的分栏歌词态截图
+await L(`logic.patch({ theme: 'dark', currentTime: 10 });`);
+await wait(500);
+const darkSplit = await view(mp);
+await shot(mp, 'lyrics-dark');
+await L(`logic.setLang('en');`);
+await wait(150);
+const enSplit = await view(mp);
+await shot(mp, 'lyrics-en');
+check('split lyrics switches to dark theme and English LYR badge',
+  darkSplit.theme === 'dark' && enSplit.lyricsBtn[0] === 'LYR' && enSplit.lyricsBtn[1] === 'Lyrics',
+  { darkTheme: darkSplit.theme, enBtn: enSplit.lyricsBtn });
+await L(`logic.setLang('zh'); logic.patch({ theme: 'light' });`);
+await wait(150);
+
+// 开着歌词态且暂停着换曲目时，后台自动补拉歌词
+const askedBeforeSplitSwitch = await L(`return logic.__lyricsAsked;`);
+await L(`logic.patch({ currentId: 3, playing: false });`);
+await wait(120);
+check('with split lyrics open, changing songs while paused auto-fetches lyrics',
+  (await L(`return logic.__lyricsAsked;`)) === askedBeforeSplitSwitch + 1);
+
+// 拖大分栏小窗：内容固定 420×72 贴在左上角
+await mp.setViewportSize({ width: 640, height: 300 });
+await wait(120);
+v = await view(mp);
+check('dragging the split lyrics window bigger does not stretch it',
+  v.body.x === 0 && v.body.y === 0 && v.body.w === 420 && v.body.h === 72, v.body);
+
+// ---- 点「词」收起歌词：切回原样 420×100 普通迷你播放器 ----
+await seed();
+await wait(100);
+await mp.click('[data-act="lyrics"]');
+await mp.setViewportSize({ width: 420, height: 100 });
+await wait(150);
+v = await view(mp);
+check('clicking 词 folds lyrics away into the 420×100 normal mini player',
+  !v.lyricsOpen && !v.list && !v.lyPanelVisible && v.body.w === 420 && v.body.h === 100 && v.player.y === 0 && v.player.h === 100
+  && v.lyricsBtn[2] === false && v.lyricsBtn[3] === 'false', { body: v.body, lyricsBtn: v.lyricsBtn });
+check('shows the current song: title, artist — album, cover letter',
+  v.title === '第二首' && v.artist === '歌手乙 — 专辑二' && v.cover === '第', v);
 const acts = v.ctrls.map(c => c.act).join();
 const oneRow = v.ctrls.every(c => Math.abs((c.y + c.h / 2) - (v.ctrls[0].y + v.ctrls[0].h / 2)) <= 0.5)
   && v.ctrls.every((c, i) => i === 0 || c.x > v.ctrls[i - 1].r);
-check('one row of six buttons: mode, previous, play, next, queue, back to page at the far right',
-  acts === 'mode,prev,play,next,list,back' && oneRow && v.metaButtons === 0 && Math.abs(v.ctrls[5].r - v.row.r) <= 0.5, { acts, oneRow, meta: v.metaButtons });
+check('normal mode has one row of seven buttons: mode, previous, play, next, lyrics, queue, back at the far right',
+  acts === 'mode,prev,play,next,lyrics,list,back' && oneRow && v.metaButtons === 0 && Math.abs(v.ctrls[6].r - v.row.r) <= 0.5,
+  { acts, oneRow, meta: v.metaButtons });
 check('cover and the right-hand side fit the 100px player: cover 68px, buttons inside', v.coverBox.w === 68 && v.coverBox.h === 68
   && v.coverBox.y === 16 && v.ctrls.every(c => c.b <= 100 - 16 + 0.5) && v.row.r <= 420, { cover: v.coverBox, row: v.row });
 check('the queue button is a list with a downward arrow (list_arrow without flipping)',
   v.listIcon[0] === 'list_arrow' && v.listIcon[1] === 'none', v.listIcon);
-check('icons draw as icons (the icon font loaded in the small window) and none is hidden', v.wideIcons.length === 0 && v.hiddenIcons.length === 0, [...v.wideIcons, ...v.hiddenIcons]);
-check('every button has a screen-reader label', v.unlabeled.length === 0, v.unlabeled);
-check('player is 420×100 at the top-left', v.body.x === 0 && v.body.y === 0 && v.body.w === 420 && v.body.h === 100 && v.player.y === 0 && v.player.h === 100, v.body);
 await shot(mp, 'default');
 
-// 窗口被拖大了：内容不跟着变，照旧贴在左上角
+// 普通态拖大窗口：照旧贴在左上角 420×100
 await mp.setViewportSize({ width: 640, height: 300 });
 await wait(150);
 v = await view(mp);
-check('dragging the window bigger does not stretch the player', v.body.x === 0 && v.body.y === 0 && v.body.w === 420 && v.body.h === 100, v.body);
+check('dragging the normal window bigger does not stretch the player', v.body.x === 0 && v.body.y === 0 && v.body.w === 420 && v.body.h === 100, v.body);
 await mp.setViewportSize({ width: 420, height: 100 });
 
-// ---- 跟着主页面：主题、语言、没歌 ----
+// ---- 跟着主页面：主题、语言、没歌、普通态不补词 ----
 await L(`logic.patch({ theme: 'dark' });`);
 await wait(150);
 const dark = await view(mp);
@@ -165,15 +277,14 @@ await wait(150);
 const light = await view(mp);
 check('follows the light / dark theme', dark.theme === 'dark' && light.theme === 'light' && dark.bg !== light.bg, [dark.bg, light.bg]);
 
-// 主页面切到英文：小窗里的字（标签页标题、按钮的读屏名字、播放队列的标题和首数）都跟着换，切回来再换回中文。
-// 弹出播放队列直接调 toggleMiniPlayerList：点按钮会顺带改窗口大小
 const mpText = (mp) => mp.evaluate(() => {
   const $ = (s) => document.querySelector(s);
   const label = (el) => el.getAttribute('aria-label');
   const row = $('.sw-mp-row');
   return {
     lang: document.documentElement.lang, title: document.title,
-    buttons: ['back', 'mode', 'prev', 'play', 'next', 'list'].map(a => label($(`[data-act="${a}"]`))),
+    lyricsKey: $('.sw-mp-lykey').textContent,
+    buttons: ['back', 'mode', 'prev', 'play', 'next', 'lyrics', 'list'].map(a => label($(`[data-act="${a}"]`))),
     row: row ? [...row.querySelectorAll('button')].map(label) : [],
     head: $('.sw-mp-list-t').textContent, count: $('.sw-mp-count').textContent,
   };
@@ -185,15 +296,20 @@ await shot(mp, 'english');
 await L(`logic.toggleMiniPlayerList(); logic.setLang('zh');`);
 await wait(150);
 const zhText = await mpText(mp);
-check('switching the page to English switches the small window too (title, button labels, queue)',
-  JSON.stringify(enText) === JSON.stringify({ lang: 'en', title: 'Listening', buttons: ['Back to page', 'Repeat all', 'Previous', 'Play', 'Next', 'Queue'],
+check('switching the page to English switches the small window too (title, button labels, LYR, queue)',
+  JSON.stringify(enText) === JSON.stringify({ lang: 'en', title: 'Listening', lyricsKey: 'LYR',
+    buttons: ['Back to page', 'Repeat all', 'Previous', 'Play', 'Next', 'Lyrics', 'Queue'],
     row: ['Move up', 'Move down', 'Remove from queue'], head: 'Queue', count: '4 songs' }), enText);
-check('…and back to Chinese', zhText.lang === 'zh-CN' && zhText.title === '听音乐'
-  && zhText.buttons.join() === '回到网页,列表循环,上一首,播放,下一首,播放队列', zhText);
-// 小窗不放歌词：开着小窗、暂停着换了当前曲目，不去补歌词（只有宽屏歌词栏会去补，这里 1440 宽没有歌词栏）
+check('…and back to Chinese', zhText.lang === 'zh-CN' && zhText.title === '听音乐' && zhText.lyricsKey === '词'
+  && zhText.buttons.join() === '回到网页,列表循环,上一首,播放,下一首,歌词,播放队列', zhText);
+
+// 普通态（歌词收起）下暂停换歌：保持安静不去补歌词
+const askedBeforeNormalSwitch = await L(`return logic.__lyricsAsked;`);
 await L(`logic.patch({ currentId: 3, playing: false });`);
 await wait(100);
-check('with the small window open, changing songs while paused does not go and fetch lyrics', (await L(`return logic.__lyricsAsked;`)) === 0);
+check('with lyrics folded away, changing songs while paused does not fetch lyrics',
+  (await L(`return logic.__lyricsAsked;`)) === askedBeforeNormalSwitch);
+
 await L(`logic.patch({ currentId: null, playOrder: [] });`);
 await wait(100);
 v = await view(mp);
@@ -242,13 +358,21 @@ await wait(150);
 st = await L(`return { audio: document.getElementById('player-audio').currentTime, state: logic.state.currentTime };`);
 check('clicking the progress line seeks (a quarter of the way → 7.5s of 30s)', Math.abs(st.audio - 7.5) < 0.3 && Math.abs(st.state - 7.5) < 0.3, st);
 
-// ---- 播放队列：弹在整个播放器下面，每行上移 / 下移 / 移出，点一行放那首 ----
-await seed();
+// ---- 歌词态与播放队列互斥切换 ----
+await seed({ lyrics: SAMPLE_LYRICS, lyricsTrackId: 2 });
 await wait(100);
+await mp.click('[data-act="lyrics"]');
+await mp.setViewportSize({ width: 420, height: 72 });
+await wait(100);
+v = await view(mp);
+check('clicking 词 from normal mode re-enters 420×72 split lyrics mode', v.lyricsOpen && !v.list && v.body.h === 72);
+// 从歌词态点队列 → 自动收起歌词并展开播放队列
 await mp.click('[data-act="list"]');
 await wait(120);
 v = await view(mp);
-check('opening the queue does not push the player out while the window is still small', v.list && v.listBtnOn && v.listBox.h === 0 && v.player.y === 0 && v.player.b === 100, { list: v.listBox, player: v.player });
+check('opening the queue from split lyrics closes lyrics and does not push the player out while the window is still small',
+  !v.lyricsOpen && v.list && v.listBtnOn && v.listBox.h === 0 && v.player.y === 0 && v.player.b === 100,
+  { lyricsOpen: v.lyricsOpen, list: v.listBox, player: v.player });
 await mp.setViewportSize({ width: 420, height: 420 }); // 真窗口里 fitMiniPlayer 会把窗口加高到 420
 await wait(150);
 v = await view(mp);
@@ -274,10 +398,18 @@ await mp.click('.sw-mp-row[data-id="4"]');
 await wait(120);
 v = await view(mp);
 check('clicking a row plays that song', JSON.stringify(await L(`return logic.__started;`)) === '[4]' && v.rows.find(r => r.cur).id === 4 && v.title === '第四首', v.rows);
-await mp.click('[data-act="list"]');
-await wait(100);
-check('the queue button folds it away again', !(await view(mp)).list && !(await L(`return logic._mpListOpen;`)));
+// 从播放队列点「词」→ 自动收起队列直接切回分栏歌词态
+await mp.click('[data-act="lyrics"]');
+await mp.setViewportSize({ width: 420, height: 72 });
+await wait(120);
+v = await view(mp);
+check('clicking 词 while queue is open closes queue and switches straight to split lyrics',
+  v.lyricsOpen && !v.list && v.body.h === 72);
+// 再切回普通态、测长队列居中
+await mp.click('[data-act="lyrics"]');
 await mp.setViewportSize({ width: 420, height: 100 });
+await wait(100);
+check('clicking 词 again folds back to normal mode', !(await view(mp)).lyricsOpen && !(await L(`return logic._mpLyricsOpen;`)));
 
 // 长队列：窗口加高以后把正在放的那首滚到队列中间
 await seed({ order: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], current: 7 });
