@@ -514,25 +514,24 @@ if ('serviceWorker' in navigator) {
 
     /* ---------- 迷你播放器（Chrome / Edge 的 Document Picture-in-Picture 小窗）：小窗里的内容不归 dc-runtime 管，
        打开时把主页面的样式整份搬过去，所以写在这里也生效。
-       固定尺寸：默认分栏歌词态 420×72（MINI_PLAYER_W / MINI_PLAYER_LYRICS_H）、普通态 420×100（MINI_PLAYER_H）、
-       弹出播放队列时 420×420（MINI_PLAYER_LIST_H）。里面的东西不跟着窗口变（只有队列的高度跟着窗口，最多 420）；
-       用户把窗口拖大了，内容照旧贴在左上角，在小窗里点一下就缩回这个尺寸（见 fitMiniPlayer）。小窗只能按住 Chrome 画的
-       标题栏拖，网页挪不了它，app-region: drag 在这里也不管用。
-       普通态：左边 68 封面；右边歌名 + 歌手 — 专辑一行、一排七个键（播放模式、上一首、播放、下一首、歌词、播放队列、
-       回到网页）；最上沿一道进度细线。分栏歌词态：左栏 204 放迷你封面、歌名与七个键，右栏 216 放三行居中滚动歌词。
-       弹出的播放队列在整个播放器下面，与歌词态互斥 ---------- */
+       固定尺寸：默认歌词态 420×160（MINI_PLAYER_W / MINI_PLAYER_LYRICS_H，上 100 播放器 + 下 60 两行滚词）、
+       收起歌词后的普通态 420×100（MINI_PLAYER_H）、弹出播放队列时 420×420（MINI_PLAYER_LIST_H）。里面的东西不跟着窗口变
+       （只有队列的高度跟着窗口，最多 420）；用户把窗口拖大了，内容照旧贴在左上角，在小窗里点一下就缩回这个尺寸
+       （见 fitMiniPlayer）。小窗只能按住 Chrome 画的标题栏拖，网页挪不了它，app-region: drag 在这里也不管用。
+       播放器那一块始终保持 420×100：左边 68 封面；右边歌名 + 歌手 — 专辑一行、一排七个键（播放模式、上一首、播放、
+       下一首、歌词、播放队列、回到网页）；最上沿一道进度细线。歌词区与播放队列都展开在播放器下方，两者互斥 ---------- */
     .sw-mp { width: 420px; height: 100px; margin: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--ink); }
-    .sw-mp.is-lyrics { height: 72px; }
+    .sw-mp.is-lyrics { height: 160px; }
     /* 弹出播放队列：跟着窗口高度走，最多 420。点下去那一刻窗口还没加高，队列先是 0 高、播放器不动，窗口加高了队列才露出来 */
     .sw-mp.is-list { height: clamp(100px, 100vh, 420px); }
-    .sw-mp-player { flex: 0 0 100px; position: relative; display: flex; align-items: center; padding: 16px 20px; }
-    .sw-mp-left { flex: 1; min-width: 0; display: grid; grid-template-columns: 68px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 16px; row-gap: 10px; align-content: center; align-items: center; }
-    .sw-mp-cover { grid-column: 1; grid-row: 1 / 3; width: 68px; height: 68px; flex-shrink: 0; background: var(--cover-empty) center / cover no-repeat; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700; color: var(--ink-2); }
-    .sw-mp-meta { grid-column: 2; grid-row: 1; min-width: 0; display: flex; align-items: center; gap: 10px; font-size: 13px; line-height: 18px; white-space: nowrap; }
+    .sw-mp-player { flex: 0 0 100px; position: relative; display: flex; align-items: center; gap: 16px; padding: 16px 20px; }
+    .sw-mp-cover { width: 68px; height: 68px; flex-shrink: 0; background: var(--cover-empty) center / cover no-repeat; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700; color: var(--ink-2); }
+    .sw-mp-main { flex: 1; min-width: 0; align-self: stretch; display: flex; flex-direction: column; justify-content: center; }
+    .sw-mp-meta { display: flex; align-items: center; gap: 10px; font-size: 13px; line-height: 18px; white-space: nowrap; }
     .sw-mp-t { font-weight: 700; flex-shrink: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; }
     .sw-mp-a { min-width: 0; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; }
     /* 七个键两头贴边、中间等距 */
-    .sw-mp-ctrls { grid-column: 2; grid-row: 2; display: flex; justify-content: space-between; align-items: center; margin: 0 -8px; }
+    .sw-mp-ctrls { display: flex; justify-content: space-between; align-items: center; margin: 10px -8px 0; }
     .sw-mp-ctrls button { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: var(--ink); flex-shrink: 0; }
     .sw-mp-ctrls .ms { font-size: 22px; }
     .sw-mp-ctrls .sw-mp-lykey { font-size: 12px; font-weight: 700; line-height: 1; white-space: nowrap; }
@@ -547,28 +546,17 @@ if ('serviceWorker' in navigator) {
     .sw-mp-bar { position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--rule); cursor: pointer; z-index: 1; }
     .sw-mp-bar::after { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 14px; }
     .sw-mp-fill { height: 100%; width: 0; background: var(--red); }
-    /* 分栏歌词态（420×72）：左栏 204 控歌，右栏 216 三行居中滚动歌词 */
-    .sw-mp-lypanel { display: none; }
-    .sw-mp.is-lyrics .sw-mp-player { flex: 0 0 72px; align-items: stretch; padding: 3px 0 0; }
-    .sw-mp.is-lyrics .sw-mp-bar::after { height: 9px; }
-    .sw-mp.is-lyrics .sw-mp-left { flex: 0 0 204px; width: 204px; padding: 6px 10px; border-right: 1px solid var(--rule); grid-template-columns: 22px minmax(0, 1fr); grid-template-rows: 22px 28px; column-gap: 8px; row-gap: 7px; }
-    .sw-mp.is-lyrics .sw-mp-cover { grid-column: 1; grid-row: 1; width: 22px; height: 22px; font-size: 11px; }
-    .sw-mp.is-lyrics .sw-mp-meta { grid-column: 2; grid-row: 1; gap: 6px; font-size: 12px; line-height: 16px; }
-    .sw-mp.is-lyrics .sw-mp-ctrls { grid-column: 1 / 3; grid-row: 2; margin: 0; }
-    .sw-mp.is-lyrics .sw-mp-ctrls button { width: 24px; height: 24px; }
-    .sw-mp.is-lyrics .sw-mp-ctrls .ms { font-size: 17px; }
-    .sw-mp.is-lyrics .sw-mp-ctrls .sw-mp-lykey { font-size: 10.5px; letter-spacing: -0.03em; }
-    .sw-mp.is-lyrics .sw-mp-ctrls .sw-mp-skip .ms { font-size: 20px; }
-    .sw-mp.is-lyrics .sw-mp-ctrls .sw-mp-play { width: 26px; height: 26px; }
-    .sw-mp.is-lyrics .sw-mp-ctrls .sw-mp-play .ms { font-size: 20px; }
-    .sw-mp.is-lyrics .sw-mp-lypanel { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; height: 69px; overflow: hidden; }
-    .sw-mp-lyview { position: relative; width: 100%; height: 69px; overflow: hidden; -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 84%, transparent 100%); mask-image: linear-gradient(to bottom, transparent 0%, #000 16%, #000 84%, transparent 100%); }
+    /* 歌词区（420×60）：紧贴在 420×100 播放器下面，一道细线隔开，全宽两行连续向上滚动（当前红字 + 下一句灰字） */
+    .sw-mp-lypanel { display: none; flex: 0 0 60px; height: 60px; border-top: 1px solid var(--rule); overflow: hidden; align-items: center; justify-content: center; }
+    .sw-mp.is-lyrics .sw-mp-lypanel { display: flex; }
+    .sw-mp-lyview { position: relative; width: 100%; height: 59px; overflow: hidden; }
     .sw-mp-lytrack { position: absolute; left: 0; right: 0; top: 0; transition: transform .4s ease; }
-    /* 每行高度 22px 与 JS 里的 MINI_PLAYER_LYRICS_ROW_H 是同一个数，改一处要改另一处 */
-    .sw-mp-ly { height: 22px; padding: 0 12px; display: flex; align-items: center; font-size: 12px; line-height: 1.15; color: var(--ink-2); user-select: none; }
+    /* 每行高度 22px 与顶距 8px 和 JS 里的 MINI_PLAYER_LYRICS_ROW_H / MINI_PLAYER_LYRICS_TOP 是同一组数，改一处要改另一处 */
+    .sw-mp-ly { height: 22px; padding: 0 20px; display: flex; align-items: center; font-size: 12px; line-height: 1.2; color: var(--ink-2); opacity: 0; transition: opacity .35s ease, color .25s ease; user-select: none; }
     .sw-mp-ly > span { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .sw-mp-ly.is-cur { color: var(--red); font-size: 13.5px; font-weight: 700; }
-    .sw-mp-lyempty { width: 100%; padding: 0 12px; font-size: 12px; color: var(--ink-2); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sw-mp-ly.is-cur { color: var(--red); font-size: 15px; font-weight: 700; opacity: 1; }
+    .sw-mp-ly.is-next { opacity: 1; }
+    .sw-mp-lyempty { width: 100%; padding: 0 20px; font-size: 12px; color: var(--ink-2); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .sw-mp-lypanel.is-empty .sw-mp-lyview { display: none; }
     .sw-mp-lypanel:not(.is-empty) .sw-mp-lyempty { display: none; }
     /* 播放队列：在整个播放器下面，跟主播放器的「队列」同一个样子；每行 上移 / 下移 / 移出队列 */
@@ -1722,12 +1710,14 @@ function playlistLabel(p) {
 // 1600 是内容区（1040）+ 歌词栏最窄（360）+ 播放栏（400）再留一点余量；再窄就没有多出来的空白可填了
 const LYRICS_COL_QUERY = '(min-width: 1600px) and (min-height: 560px)';
 // 迷你播放器的固定尺寸，和 CSS 里 .sw-mp 的宽高是同一组数，改一处要改另一处：
-// 默认分栏歌词态 420×72，普通态 420×100，弹出播放队列时 420×420；滚词行高 22px 与 .sw-mp-ly 对应
+// 默认歌词态 420×160（上 100 播放器 + 下 60 两行滚词），普通态 420×100，弹出播放队列时 420×420；
+// 滚词行高 22px 与顶距 8px 和 .sw-mp-ly 对应
 const MINI_PLAYER_W = 420;
 const MINI_PLAYER_H = 100;
-const MINI_PLAYER_LYRICS_H = 72;
+const MINI_PLAYER_LYRICS_H = 160;
 const MINI_PLAYER_LIST_H = 420;
 const MINI_PLAYER_LYRICS_ROW_H = 22;
+const MINI_PLAYER_LYRICS_TOP = 8;
 
 // 播放模式（playMode 0 / 1 / 2）的图标：主播放器和迷你播放器共用。名字在 STRINGS.playModes（playModeLabel）
 const PLAY_MODE_ICONS = ['repeat', 'shuffle', 'repeat_one'];
@@ -3045,7 +3035,7 @@ class Component extends DCLogic {
       this._metadataInputs = metadataInputs;
       this.scheduleTrackMetadata();
     }
-    // 宽屏歌词栏 / 迷你播放器分栏歌词一直摆着歌词：刚打开、或者暂停着换了当前曲目时还没放过，歌词得自己去补
+    // 宽屏歌词栏 / 迷你播放器歌词区一直摆着歌词：刚打开、或者暂停着换了当前曲目时还没放过，歌词得自己去补
     // （在放的时候 loadAndPlay 会带上歌词，不用管）
     if ((s.lyricsCol || (this._mpWin && this._mpLyricsOpen) || (mediaSessionBridge.native && s.carBluetoothLyrics)) && !s.playing && s.currentId != null && s.currentId !== this._lyricsShownFor) {
       this._lyricsShownFor = s.currentId;
@@ -3165,9 +3155,8 @@ class Component extends DCLogic {
     doc.body.className = 'sw-mp';
     // 字（标签页标题、「播放队列」、「词 / LYR」、按钮的读屏名字）不写在这里，由 syncMiniPlayer 按当前语言填：切换语言时跟着换
     doc.body.innerHTML = '<div class="sw-mp-player"><div class="sw-mp-bar" data-act="seek"><div class="sw-mp-fill"></div></div>'
-      + '<div class="sw-mp-left">'
       + '<div class="sw-mp-cover"></div>'
-      + '<div class="sw-mp-meta"><span class="sw-mp-t"></span><span class="sw-mp-a"></span></div>'
+      + '<div class="sw-mp-main"><div class="sw-mp-meta"><span class="sw-mp-t"></span><span class="sw-mp-a"></span></div>'
       + '<div class="sw-mp-ctrls">'
       + '<button data-act="mode"><span class="ms">repeat</span></button>'
       + '<button data-act="prev" class="sw-mp-skip"><span class="ms">skip_previous</span></button>'
@@ -3176,9 +3165,8 @@ class Component extends DCLogic {
       + '<button data-act="lyrics" class="sw-mp-lybtn"><span class="sw-mp-lykey"></span></button>'
       + '<button data-act="list"><span class="ms">list_arrow</span></button>'
       + '<button data-act="back" class="sw-mp-back"><span class="ms">open_in_full</span></button>'
-      + '</div></div>'
+      + '</div></div></div>'
       + '<div class="sw-mp-lypanel" aria-live="polite"><div class="sw-mp-lyview"><div class="sw-mp-lytrack"></div></div><div class="sw-mp-lyempty"></div></div>'
-      + '</div>'
       + '<div class="sw-mp-list dc-scrollbar"><div class="sw-head-rule"><span class="sw-label sw-mp-list-t"></span><span class="sw-mp-count"></span></div><div class="sw-mp-rows"></div></div>';
     doc.addEventListener('click', (e) => {
       const el = e.target.closest && e.target.closest('[data-act]');
@@ -3223,8 +3211,8 @@ class Component extends DCLogic {
     this._mpWin = win;
     this.resetMiniPlayerMarks();
     // Chrome 按上回关掉时的大小打开：上回是开着播放队列关的（窗口是高的），这回也把队列展开，免得下面空一大块；
-    // 其余情况默认直接进入 420×72 分栏歌词态
-    if (win.innerHeight >= (MINI_PLAYER_H + MINI_PLAYER_LIST_H) / 2) {
+    // 其余情况默认直接进入 420×160 两行歌词态
+    if (win.innerHeight >= (MINI_PLAYER_LYRICS_H + MINI_PLAYER_LIST_H) / 2) {
       this.toggleMiniPlayerList();
     } else {
       this._mpLyricsOpen = true;
@@ -3250,7 +3238,7 @@ class Component extends DCLogic {
     this._mpCenterPending = false;
   }
 
-  // 分栏歌词态与普通态（420×100）互切，与播放队列互斥：打开歌词会自动收起队列并补拉当前曲目歌词
+  // 歌词态（420×160）与普通态（420×100）互切，与播放队列互斥：打开歌词会自动收起队列并补拉当前曲目歌词
   toggleMiniPlayerLyrics() {
     const win = this._mpWin;
     if (!win) return;
@@ -3274,7 +3262,7 @@ class Component extends DCLogic {
   }
 
   // 播放队列弹出来：窗口临时加高到 MINI_PLAYER_LIST_H，队列在整个播放器下面；再点一下收起、缩回去。
-  // 与分栏歌词态互斥：打开队列时先收起歌词。
+  // 与歌词态互斥：打开队列时先收起歌词。
   // 网页只能改小窗的大小、挪不了位置：下面放不下时 Chrome 会把整个窗口往上推，列表仍在播放器下方。
   // 收起时窗口从下往上缩，会停在被推上去的地方
   toggleMiniPlayerList() {
@@ -3427,7 +3415,8 @@ class Component extends DCLogic {
     });
   }
 
-  // 分栏歌词态右栏：渲染三行居中滚词，歌词来自接口一律用 textContent 填；同一首歌播放时仅在切行时挪 transform
+  // 下方歌词区（420×60）：全宽两行连续向上滚动（第一行当前句红字 + 第二行下一句灰字），歌词来自接口一律用 textContent 填；
+  // 同一首歌播放时仅在切行时挪 transform
   syncMiniPlayerLyrics(s, track) {
     const win = this._mpWin;
     if (!win) return;
@@ -3477,10 +3466,13 @@ class Component extends DCLogic {
     }
     if (curIdx !== this._mpLyricsIdx) {
       const rows = trackEl.children;
-      if (this._mpLyricsIdx >= 0 && rows[this._mpLyricsIdx]) rows[this._mpLyricsIdx].classList.remove('is-cur');
+      if (this._mpLyricsIdx >= 0) {
+        if (rows[this._mpLyricsIdx]) rows[this._mpLyricsIdx].classList.remove('is-cur');
+        if (rows[this._mpLyricsIdx + 1]) rows[this._mpLyricsIdx + 1].classList.remove('is-next');
+      }
       if (rows[curIdx]) rows[curIdx].classList.add('is-cur');
-      const viewportH = MINI_PLAYER_LYRICS_H - 3;
-      const offset = viewportH / 2 - (curIdx * MINI_PLAYER_LYRICS_ROW_H + MINI_PLAYER_LYRICS_ROW_H / 2);
+      if (rows[curIdx + 1]) rows[curIdx + 1].classList.add('is-next');
+      const offset = MINI_PLAYER_LYRICS_TOP - curIdx * MINI_PLAYER_LYRICS_ROW_H;
       if (listChanged) {
         trackEl.style.transition = 'none';
         trackEl.style.transform = `translateY(${offset}px)`;
