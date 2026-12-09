@@ -1,7 +1,7 @@
 // 迷你播放器（不联网）：电脑上的 Chrome / Edge 点音量那一排的按钮，播放器单独弹成一个浮在所有窗口最上面的小窗
-// （Document Picture-in-Picture）。默认进入 420×160 歌词态（上面保持 420×100 原样播放器、下面展开 60px 全宽两行连续滚词）；
-// 点「词 / LYR」可收起回 420×100 普通态，再点重新展开；播放队列（420×420）与歌词态互斥，弹在播放器下面，
-// 每行能上移 / 下移 / 移出；跟着主题换黑白、跟着界面语言换中英文；「回到网页」关掉小窗。startTrack 换成只记一笔的假函数。
+// （Document Picture-in-Picture）。默认进入 420×160 歌词态（上面保持 420×100 播放器 + 底部缩进 20px 可拖动进度条，
+// 下面展开 60px 全宽两行连续滚词）；点「词 / LYR」可收起回 420×100 普通态，再点重新展开；播放队列（420×420）与歌词态互斥，
+// 弹在播放器下面，每行能上移 / 下移 / 移出；跟着主题换黑白、跟着界面语言换中英文；「回到网页」关掉小窗。startTrack 换成只记一笔的假函数。
 // 注意两点：
 // - 不能用 page.route / ctx.route 拦请求：Playwright 一拦，搬到小窗里的样式表就加载不出来（图标变成一串英文）。
 //   这里只监听、不拦，最后检查没有请求出本机。
@@ -73,6 +73,10 @@ const view = (mp) => mp.evaluate(() => {
   const lyPanel = $('.sw-mp-lypanel');
   const lyView = $('.sw-mp-lyview');
   const lyEmpty = $('.sw-mp-lyempty');
+  const barHit = $('.sw-mp-bar-hit');
+  const bar = $('.sw-mp-bar');
+  const thumb = $('.sw-mp-thumb');
+  const tip = $('.sw-mp-timetip');
   const lyRows = [...document.querySelectorAll('.sw-mp-ly')].map(row => {
     const span = row.querySelector('span');
     return {
@@ -89,6 +93,10 @@ const view = (mp) => mp.evaluate(() => {
     mode: [$('[data-act="mode"] .ms').textContent, $('[data-act="mode"]').getAttribute('aria-label'), $('[data-act="mode"]').className],
     lyricsBtn: [lyBtn.textContent, lyBtn.getAttribute('aria-label'), lyBtn.classList.contains('is-on'), lyBtn.getAttribute('aria-pressed')],
     stepDisabled: [$('[data-act="prev"]').disabled, $('[data-act="next"]').disabled],
+    barHit: r(barHit), barBox: r(bar), thumbBox: r(thumb),
+    thumbVisible: Number(getComputedStyle(thumb).opacity) === 1,
+    seekingUI: barHit.classList.contains('is-seeking'),
+    timeTip: { show: tip.classList.contains('is-show'), text: tip.textContent, box: r(tip) },
     lyricsOpen: document.body.classList.contains('is-lyrics'),
     list: document.body.classList.contains('is-list'), listBtnOn: $('[data-act="list"]').classList.contains('is-on'),
     lyPanelBox: r(lyPanel), lyPanelVisible: getComputedStyle(lyPanel).display !== 'none',
@@ -144,8 +152,8 @@ await wait(100);
 st = { gone, open: await L(`return logic.state.miniPlayerOpen;`), cls: await btn.getAttribute('class') };
 check('the button closes it again', st.gone && !st.open && st.cls.includes('is-dim'), st);
 
-// ---- 默认打开：420×160 上下歌词态（上 100 原样播放器 + 下 60 全宽两行滚词），自动补拉歌词 ----
-await seed();
+// ---- 默认打开：420×160 上下歌词态（上 100 播放器 + 底部缩进 20px 可拖进度条 + 下 60 两行滚词），自动补拉歌词 ----
+await seed({ currentTime: 60 });
 await page.evaluate(() => {
   const orig = documentPictureInPicture.requestWindow.bind(documentPictureInPicture);
   documentPictureInPicture.requestWindow = async (o) => { window.__mpOpts = o; const w = await orig(o); w.innerHeight = 160; return w; };
@@ -168,8 +176,13 @@ const openOneRow = v.ctrls.every(c => Math.abs((c.y + c.h / 2) - (v.ctrls[0].y +
   && v.ctrls.every((c, i) => i === 0 || c.x > v.ctrls[i - 1].r);
 check('top player keeps 68×68 cover and all 7 buttons cleanly on one row with 词 active',
   openActs === 'mode,prev,play,next,lyrics,list,back' && openOneRow && v.coverBox.w === 68 && v.coverBox.h === 68
-  && v.coverBox.y === 16 && v.row.r <= 420 && v.lyricsBtn[0] === '词' && v.lyricsBtn[2] === true && v.lyricsBtn[3] === 'true',
+  && v.coverBox.y === 12 && v.row.r <= 420 && v.lyricsBtn[0] === '词' && v.lyricsBtn[2] === true && v.lyricsBtn[3] === 'true',
   { openActs, openOneRow, cover: v.coverBox, row: v.row, lyricsBtn: v.lyricsBtn });
+check('inset progress bar aligns at 20px margins with always-visible centered red thumb inside 100px',
+  v.barHit.x === 20 && v.barHit.w === 380 && v.thumbVisible && v.thumbBox.w === 8 && v.thumbBox.h === 8
+  && Math.abs((v.thumbBox.y + v.thumbBox.h / 2) - (v.barBox.y + v.barBox.h / 2)) <= 1
+  && v.thumbBox.y >= v.coverBox.b && v.thumbBox.b <= 100 && !v.timeTip.show,
+  { barHit: v.barHit, barBox: v.barBox, thumbBox: v.thumbBox, coverB: v.coverBox.b });
 check('icons draw as icons (the icon font loaded in the small window) and none is hidden', v.wideIcons.length === 0 && v.hiddenIcons.length === 0, [...v.wideIcons, ...v.hiddenIcons]);
 check('every button has a screen-reader label', v.unlabeled.length === 0, v.unlabeled);
 
@@ -193,9 +206,12 @@ const curRow = v.lyRows[2];
 const nextRow = v.lyRows[3];
 check('renders full-width 2-line rolling lyrics (current red on top + next line below) with long line truncated by ellipsis',
   !v.lyEmpty && v.lyRows.length === 5 && curRow.cur && !nextRow.cur
-  && Math.abs(curRow.y - (v.lyViewBox.y + 8)) <= 1.5
+  && Math.abs(curRow.y - (v.lyViewBox.y + 7)) <= 1.5
   && Math.abs(nextRow.y - curRow.b) <= 1.5 && nextRow.b <= v.lyViewBox.b + 1 && curRow.ellipsis,
   { lyViewBox: v.lyViewBox, curRow, nextRow });
+// 给进度条设个显眼进度再截白底/黑底/英文图，方便直观看居中红方块
+await L(`logic.patch({ currentTime: 10 });`);
+await wait(150);
 await shot(mp, 'lyrics');
 // 点击歌词行不改变播放时间
 await mp.click('.sw-mp-ly:nth-child(4)');
@@ -206,7 +222,7 @@ await L(`logic.patch({ currentTime: 16 });`);
 await wait(500);
 v = await view(mp);
 check('advancing currentTime scrolls the next lyric line into the top slot and highlights it',
-  v.lyRows[3].cur && !v.lyRows[2].cur && Math.abs(v.lyRows[3].y - (v.lyViewBox.y + 8)) <= 1.5,
+  v.lyRows[3].cur && !v.lyRows[2].cur && Math.abs(v.lyRows[3].y - (v.lyViewBox.y + 7)) <= 1.5,
   v.lyRows[3]);
 
 // 暗色主题与英文下的 420×160 歌词态截图
@@ -224,6 +240,34 @@ check('lyrics mode switches to dark theme and English LYR badge',
 await L(`logic.setLang('zh'); logic.patch({ theme: 'light' });`);
 await wait(150);
 
+// 真实按住拖动进度条（2A）：拖动中放大滑块、浮出实时时间、实时联动歌词，松手才真正提交音频跳转
+await seed({ lyrics: SAMPLE_LYRICS, lyricsTrackId: 2, currentTime: 2 });
+check('test audio loaded for drag seek', await loadAudio());
+await wait(150);
+const hitBox = (await view(mp)).barHit;
+const midY = hitBox.y + hitBox.h / 2;
+await mp.mouse.move(hitBox.x + hitBox.w * 0.1, midY);
+await mp.mouse.down();
+await mp.mouse.move(hitBox.x + hitBox.w * 0.5, midY, { steps: 6 });
+await wait(250);
+const midDrag = await view(mp);
+const midAudioTime = await L(`return { audio: document.getElementById('player-audio').currentTime, state: logic.state.currentTime, seeking: logic.state.seeking };`);
+await mp.screenshot({ path: `${OUT}/miniplayer-lyrics-seeking.png` });
+check('dragging previews progress, enlarges thumb to 12px, shows floating time tip and rolls lyrics without seeking audio yet',
+  midDrag.seekingUI && midDrag.thumbBox.w === 12 && midDrag.thumbBox.h === 12
+  && midDrag.timeTip.show && midDrag.timeTip.text === '0:15 / 0:30'
+  && midDrag.lyRows[3].cur && midAudioTime.seeking === true && Math.abs(midAudioTime.state - 15) < 0.5
+  && midAudioTime.audio < 1,
+  { thumb: midDrag.thumbBox, tip: midDrag.timeTip, audio: midAudioTime, curRow3: midDrag.lyRows[3] });
+await mp.mouse.up();
+await wait(150);
+const afterDrag = await view(mp);
+const afterAudioTime = await L(`return { audio: document.getElementById('player-audio').currentTime, state: logic.state.currentTime, seeking: logic.state.seeking };`);
+check('releasing drag commits audio seek, hides time tip and restores 8px thumb',
+  !afterDrag.seekingUI && !afterDrag.timeTip.show && afterDrag.thumbBox.w === 8
+  && afterAudioTime.seeking === false && Math.abs(afterAudioTime.audio - 15) < 0.4 && Math.abs(afterAudioTime.state - 15) < 0.4,
+  { tip: afterDrag.timeTip, thumb: afterDrag.thumbBox, audio: afterAudioTime });
+
 // 开着歌词态且暂停着换曲目时，后台自动补拉歌词
 const askedBeforeLyricsSwitch = await L(`return logic.__lyricsAsked;`);
 await L(`logic.patch({ currentId: 3, playing: false });`);
@@ -238,16 +282,19 @@ v = await view(mp);
 check('dragging the lyrics window bigger does not stretch it',
   v.body.x === 0 && v.body.y === 0 && v.body.w === 420 && v.body.h === 160, v.body);
 
-// ---- 点「词」收起歌词：切回原样 420×100 普通迷你播放器 ----
-await seed();
+// ---- 点「词」收起歌词：切回 420×100 普通迷你播放器，进度条位置纹丝不动且滑块不裁边 ----
+await seed({ currentTime: 70 });
+await page.evaluate(() => { const a = document.getElementById('player-audio'); a.removeAttribute('src'); a.load(); });
 await wait(100);
 await mp.click('[data-act="lyrics"]');
 await mp.setViewportSize({ width: 420, height: 100 });
 await wait(150);
 v = await view(mp);
-check('clicking 词 folds lyrics away into the 420×100 normal mini player',
+check('clicking 词 folds lyrics away into the 420×100 normal mini player with unclipped centered thumb',
   !v.lyricsOpen && !v.list && !v.lyPanelVisible && v.body.w === 420 && v.body.h === 100 && v.player.y === 0 && v.player.h === 100
-  && v.lyricsBtn[2] === false && v.lyricsBtn[3] === 'false', { body: v.body, lyricsBtn: v.lyricsBtn });
+  && v.lyricsBtn[2] === false && v.lyricsBtn[3] === 'false'
+  && v.barHit.x === 20 && v.barHit.w === 380 && v.thumbVisible && v.thumbBox.b <= 100,
+  { body: v.body, lyricsBtn: v.lyricsBtn, thumbBox: v.thumbBox });
 check('shows the current song: title, artist — album, cover letter',
   v.title === '第二首' && v.artist === '歌手乙 — 专辑二' && v.cover === '第', v);
 const acts = v.ctrls.map(c => c.act).join();
@@ -256,8 +303,9 @@ const oneRow = v.ctrls.every(c => Math.abs((c.y + c.h / 2) - (v.ctrls[0].y + v.c
 check('normal mode has one row of seven buttons: mode, previous, play, next, lyrics, queue, back at the far right',
   acts === 'mode,prev,play,next,lyrics,list,back' && oneRow && v.metaButtons === 0 && Math.abs(v.ctrls[6].r - v.row.r) <= 0.5,
   { acts, oneRow, meta: v.metaButtons });
-check('cover and the right-hand side fit the 100px player: cover 68px, buttons inside', v.coverBox.w === 68 && v.coverBox.h === 68
-  && v.coverBox.y === 16 && v.ctrls.every(c => c.b <= 100 - 16 + 0.5) && v.row.r <= 420, { cover: v.coverBox, row: v.row });
+check('cover and buttons sit cleanly above the bottom inset progress bar inside 100px', v.coverBox.w === 68 && v.coverBox.h === 68
+  && v.coverBox.y === 12 && v.ctrls.every(c => c.b <= v.thumbBox.y + 1) && v.row.r <= 420,
+  { cover: v.coverBox, row: v.row, thumb: v.thumbBox });
 check('the queue button is a list with a downward arrow (list_arrow without flipping)',
   v.listIcon[0] === 'list_arrow' && v.listIcon[1] === 'none', v.listIcon);
 await shot(mp, 'default');
@@ -338,7 +386,7 @@ st = await L(`return { started: logic.__started, playing: logic.state.playing };
 v = await view(mp);
 check('play, next and previous drive the player', JSON.stringify(st.started) === '[2,3,2]' && st.playing && v.play[0] === 'pause' && v.play[1] === '暂停', { ...st, play: v.play });
 
-// 真的音频：播放 / 暂停、空格键、点进度线跳转
+// 真的音频：播放 / 暂停、空格键、点进度条跳转
 await seed();
 check('test audio loaded into the player', await loadAudio());
 await mp.click('[data-act="play"]');
@@ -355,10 +403,10 @@ const spacePlay = await L(`return logic.state.playing;`);
 await mp.keyboard.press('Space');
 await wait(300);
 check('space bar plays and pauses', spacePlay === true && (await L(`return logic.state.playing;`)) === false, spacePlay);
-await mp.click('[data-act="seek"]', { position: { x: 105, y: 1 } });
+await mp.click('[data-act="seek"]', { position: { x: 95, y: 8 } });
 await wait(150);
 st = await L(`return { audio: document.getElementById('player-audio').currentTime, state: logic.state.currentTime };`);
-check('clicking the progress line seeks (a quarter of the way → 7.5s of 30s)', Math.abs(st.audio - 7.5) < 0.3 && Math.abs(st.state - 7.5) < 0.3, st);
+check('clicking the progress bar seeks (a quarter of 380px → 7.5s of 30s)', Math.abs(st.audio - 7.5) < 0.3 && Math.abs(st.state - 7.5) < 0.3, st);
 
 // ---- 歌词态与播放队列互斥切换 ----
 await seed({ lyrics: SAMPLE_LYRICS, lyricsTrackId: 2 });

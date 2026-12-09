@@ -519,12 +519,13 @@ if ('serviceWorker' in navigator) {
        （只有队列的高度跟着窗口，最多 420）；用户把窗口拖大了，内容照旧贴在左上角，在小窗里点一下就缩回这个尺寸
        （见 fitMiniPlayer）。小窗只能按住 Chrome 画的标题栏拖，网页挪不了它，app-region: drag 在这里也不管用。
        播放器那一块始终保持 420×100：左边 68 封面；右边歌名 + 歌手 — 专辑一行、一排七个键（播放模式、上一首、播放、
-       下一首、歌词、播放队列、回到网页）；最上沿一道进度细线。歌词区与播放队列都展开在播放器下方，两者互斥 ---------- */
+       下一首、歌词、播放队列、回到网页）；底部左右缩进 20px 是一条带居中瑞士红方块的可拖动进度条（有歌词时正好在歌词
+       正上方并充当分割线，收起歌词时稳在底部不裁切）。歌词区与播放队列都展开在播放器下方，两者互斥 ---------- */
     .sw-mp { width: 420px; height: 100px; margin: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--ink); }
     .sw-mp.is-lyrics { height: 160px; }
     /* 弹出播放队列：跟着窗口高度走，最多 420。点下去那一刻窗口还没加高，队列先是 0 高、播放器不动，窗口加高了队列才露出来 */
     .sw-mp.is-list { height: clamp(100px, 100vh, 420px); }
-    .sw-mp-player { flex: 0 0 100px; position: relative; display: flex; align-items: center; gap: 16px; padding: 16px 20px; }
+    .sw-mp-player { flex: 0 0 100px; position: relative; display: flex; align-items: center; gap: 16px; padding: 12px 20px 20px; }
     .sw-mp-cover { width: 68px; height: 68px; flex-shrink: 0; background: var(--cover-empty) center / cover no-repeat; display: flex; align-items: center; justify-content: center; font-size: 24px; font-weight: 700; color: var(--ink-2); }
     .sw-mp-main { flex: 1; min-width: 0; align-self: stretch; display: flex; flex-direction: column; justify-content: center; }
     .sw-mp-meta { display: flex; align-items: center; gap: 10px; font-size: 13px; line-height: 18px; white-space: nowrap; }
@@ -542,16 +543,21 @@ if ('serviceWorker' in navigator) {
     .sw-mp-ctrls .sw-mp-play .ms { font-size: 28px; font-variation-settings: 'FILL' 1; }
     /* 「回到网页」：一排的最右边，比别的键淡一点 */
     .sw-mp-ctrls .sw-mp-back { color: var(--ink-2); }
-    /* 进度：播放器那一块最上沿一道 3px 的线（跟手机底部的迷你播放条一样），点哪儿跳到哪儿；下面垫一块透明的热区 */
-    .sw-mp-bar { position: absolute; left: 0; right: 0; top: 0; height: 3px; background: var(--rule); cursor: pointer; z-index: 1; }
-    .sw-mp-bar::after { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 14px; }
+    /* 可拖动进度条：左右各缩 20px 与封面、歌词左沿对齐；居中瑞士红方块常驻，拖动时放大并浮出实时时间 */
+    .sw-mp-bar-hit { position: absolute; left: 20px; right: 20px; bottom: 1px; height: 16px; display: flex; align-items: center; cursor: pointer; touch-action: none; z-index: 2; }
+    .sw-mp-bar { position: relative; width: 100%; height: 2px; background: var(--rule); transition: height .12s; }
+    .sw-mp-bar-hit:hover .sw-mp-bar, .sw-mp-bar-hit.is-seeking .sw-mp-bar { height: 3px; }
     .sw-mp-fill { height: 100%; width: 0; background: var(--red); }
-    /* 歌词区（420×60）：紧贴在 420×100 播放器下面，一道细线隔开，全宽两行连续向上滚动（当前红字 + 下一句灰字） */
-    .sw-mp-lypanel { display: none; flex: 0 0 60px; height: 60px; border-top: 1px solid var(--rule); overflow: hidden; align-items: center; justify-content: center; }
+    .sw-mp-thumb { position: absolute; top: 50%; left: 0; width: 8px; height: 8px; background: var(--red); transform: translate(-50%, -50%); transition: width .12s, height .12s; }
+    .sw-mp-bar-hit.is-seeking .sw-mp-thumb { width: 12px; height: 12px; transition: none; }
+    .sw-mp-timetip { position: absolute; bottom: 17px; left: 48px; transform: translateX(-50%); padding: 1px 6px; font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; background: var(--ink); color: var(--bg); pointer-events: none; white-space: nowrap; opacity: 0; transition: opacity .12s; z-index: 3; }
+    .sw-mp-timetip.is-show { opacity: 1; }
+    /* 歌词区（420×60）：紧贴在 420×100 播放器下面，上方由缩进进度条自然分隔，全宽两行连续向上滚动（当前红字 + 下一句灰字） */
+    .sw-mp-lypanel { display: none; flex: 0 0 60px; height: 60px; overflow: hidden; align-items: center; justify-content: center; }
     .sw-mp.is-lyrics .sw-mp-lypanel { display: flex; }
-    .sw-mp-lyview { position: relative; width: 100%; height: 59px; overflow: hidden; }
+    .sw-mp-lyview { position: relative; width: 100%; height: 60px; overflow: hidden; }
     .sw-mp-lytrack { position: absolute; left: 0; right: 0; top: 0; transition: transform .4s ease; }
-    /* 每行高度 22px 与顶距 8px 和 JS 里的 MINI_PLAYER_LYRICS_ROW_H / MINI_PLAYER_LYRICS_TOP 是同一组数，改一处要改另一处 */
+    /* 每行高度 22px 与顶距 7px 和 JS 里的 MINI_PLAYER_LYRICS_ROW_H / MINI_PLAYER_LYRICS_TOP 是同一组数，改一处要改另一处 */
     .sw-mp-ly { height: 22px; padding: 0 20px; display: flex; align-items: center; font-size: 12px; line-height: 1.2; color: var(--ink-2); opacity: 0; transition: opacity .35s ease, color .25s ease; user-select: none; }
     .sw-mp-ly > span { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .sw-mp-ly.is-cur { color: var(--red); font-size: 15px; font-weight: 700; opacity: 1; }
@@ -1711,13 +1717,13 @@ function playlistLabel(p) {
 const LYRICS_COL_QUERY = '(min-width: 1600px) and (min-height: 560px)';
 // 迷你播放器的固定尺寸，和 CSS 里 .sw-mp 的宽高是同一组数，改一处要改另一处：
 // 默认歌词态 420×160（上 100 播放器 + 下 60 两行滚词），普通态 420×100，弹出播放队列时 420×420；
-// 滚词行高 22px 与顶距 8px 和 .sw-mp-ly 对应
+// 滚词行高 22px 与顶距 7px 和 .sw-mp-ly 对应
 const MINI_PLAYER_W = 420;
 const MINI_PLAYER_H = 100;
 const MINI_PLAYER_LYRICS_H = 160;
 const MINI_PLAYER_LIST_H = 420;
 const MINI_PLAYER_LYRICS_ROW_H = 22;
-const MINI_PLAYER_LYRICS_TOP = 8;
+const MINI_PLAYER_LYRICS_TOP = 7;
 
 // 播放模式（playMode 0 / 1 / 2）的图标：主播放器和迷你播放器共用。名字在 STRINGS.playModes（playModeLabel）
 const PLAY_MODE_ICONS = ['repeat', 'shuffle', 'repeat_one'];
@@ -3154,7 +3160,7 @@ class Component extends DCLogic {
     }
     doc.body.className = 'sw-mp';
     // 字（标签页标题、「播放队列」、「词 / LYR」、按钮的读屏名字）不写在这里，由 syncMiniPlayer 按当前语言填：切换语言时跟着换
-    doc.body.innerHTML = '<div class="sw-mp-player"><div class="sw-mp-bar" data-act="seek"><div class="sw-mp-fill"></div></div>'
+    doc.body.innerHTML = '<div class="sw-mp-player">'
       + '<div class="sw-mp-cover"></div>'
       + '<div class="sw-mp-main"><div class="sw-mp-meta"><span class="sw-mp-t"></span><span class="sw-mp-a"></span></div>'
       + '<div class="sw-mp-ctrls">'
@@ -3165,9 +3171,55 @@ class Component extends DCLogic {
       + '<button data-act="lyrics" class="sw-mp-lybtn"><span class="sw-mp-lykey"></span></button>'
       + '<button data-act="list"><span class="ms">list_arrow</span></button>'
       + '<button data-act="back" class="sw-mp-back"><span class="ms">open_in_full</span></button>'
-      + '</div></div></div>'
+      + '</div></div>'
+      + '<div class="sw-mp-timetip"></div>'
+      + '<div class="sw-mp-bar-hit" data-act="seek"><div class="sw-mp-bar"><div class="sw-mp-fill"></div><div class="sw-mp-thumb"></div></div></div>'
+      + '</div>'
       + '<div class="sw-mp-lypanel" aria-live="polite"><div class="sw-mp-lyview"><div class="sw-mp-lytrack"></div></div><div class="sw-mp-lyempty"></div></div>'
       + '<div class="sw-mp-list dc-scrollbar"><div class="sw-head-rule"><span class="sw-label sw-mp-list-t"></span><span class="sw-mp-count"></span></div><div class="sw-mp-rows"></div></div>';
+    // 进度条按住拖动：与主页面 seekStart 同逻辑——拖动期间实时更新红条、滑块、浮出时间和下方歌词，松手才真正提交音频跳转
+    const seekHit = doc.querySelector('.sw-mp-bar-hit');
+    seekHit.addEventListener('pointerdown', (e) => {
+      const a = this._audio;
+      if (!a || !isFinite(a.duration) || a.duration <= 0) return;
+      if (e.button !== 0) return;
+      e.preventDefault();
+      if (this._mpCancelSeek) this._mpCancelSeek();
+      const rect = seekHit.getBoundingClientRect();
+      if (!rect.width) return;
+      const frac = (clientX) => Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+      const preview = (clientX) => this.setState({ currentTime: frac(clientX) * a.duration, seeking: true });
+      const cleanup = () => {
+        this._mpSeeking = false;
+        this._mpCancelSeek = null;
+        doc.removeEventListener('pointermove', onMove);
+        doc.removeEventListener('pointerup', onUp);
+        doc.removeEventListener('pointercancel', onCancel);
+        doc.body.style.userSelect = '';
+        try { if (seekHit.hasPointerCapture && seekHit.hasPointerCapture(e.pointerId)) seekHit.releasePointerCapture(e.pointerId); } catch (_) {}
+      };
+      const onMove = (ev) => preview(ev.clientX);
+      const onUp = (ev) => {
+        const finalTime = frac(ev.clientX) * a.duration;
+        cleanup();
+        a.currentTime = finalTime;
+        this.setState({ currentTime: finalTime, seeking: false });
+        this.saveCurrentLocalProgress(finalTime);
+        mediaSessionBridge.setPosition(a.duration, finalTime);
+      };
+      const onCancel = () => {
+        cleanup();
+        this.setState({ seeking: false });
+      };
+      this._mpSeeking = true;
+      this._mpCancelSeek = onCancel;
+      try { if (seekHit.setPointerCapture) seekHit.setPointerCapture(e.pointerId); } catch (_) {}
+      doc.body.style.userSelect = 'none';
+      doc.addEventListener('pointermove', onMove);
+      doc.addEventListener('pointerup', onUp);
+      doc.addEventListener('pointercancel', onCancel);
+      preview(e.clientX);
+    });
     doc.addEventListener('click', (e) => {
       const el = e.target.closest && e.target.closest('[data-act]');
       const act = el && !el.disabled ? el.getAttribute('data-act') : null;
@@ -3183,15 +3235,6 @@ class Component extends DCLogic {
       else if (act === 'up') this.moveQueueItem(Number(el.getAttribute('data-id')), -1);
       else if (act === 'down') this.moveQueueItem(Number(el.getAttribute('data-id')), 1);
       else if (act === 'remove') this.removeFromQueue(Number(el.getAttribute('data-id')));
-      else if (act === 'seek') {
-        const a = this._audio;
-        if (!a || !isFinite(a.duration) || a.duration <= 0) return;
-        const r = el.getBoundingClientRect();
-        const t = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)) * a.duration;
-        a.currentTime = t;
-        this.setState({ currentTime: t });
-        mediaSessionBridge.setPosition(a.duration, t);
-      }
       // 改窗口大小会用掉这次点击的手势，一次点击只能改一回：动作都做完了，最后按现在的状态（队列 / 歌词 / 普通）定一次尺寸，
       // 顺带把被拖大拖小的窗口改回固定尺寸
       this.fitMiniPlayer();
@@ -3204,6 +3247,7 @@ class Component extends DCLogic {
     win.addEventListener('resize', () => { if (this._mpListOpen && this._mpCenterPending) this.centerMiniPlayerRow(); });
     // 点小窗自己的关闭键、或者主页面关掉 / 刷新，都会走到这里
     win.addEventListener('pagehide', () => {
+      if (this._mpCancelSeek) this._mpCancelSeek();
       this._mpWin = null;
       this.resetMiniPlayerMarks();
       this.patch({ miniPlayerOpen: false });
@@ -3235,6 +3279,8 @@ class Component extends DCLogic {
     this._mpLyricsIdx = -1;
     this._mpListOpen = false;
     this._mpLyricsOpen = false;
+    this._mpSeeking = false;
+    this._mpCancelSeek = null;
     this._mpCenterPending = false;
   }
 
@@ -3317,8 +3363,20 @@ class Component extends DCLogic {
     const orderIdx = s.playOrder.indexOf(s.currentId);
     const canStep = orderIdx >= 0 && s.playOrder.length > 1;
     // 进度每秒变好几次，单独改；其余的拼成一个 key，没变就不碰
-    const dur = track && track.duration > 0 ? track.duration : 0;
-    $('.sw-mp-fill').style.width = (dur ? Math.min(100, (s.currentTime / dur) * 100) : 0) + '%';
+    const a = this._audio;
+    const dur = !track ? 0
+      : ((a && isFinite(a.duration) && a.duration > 0) ? a.duration : (track.duration > 0 ? track.duration : 0));
+    const pct = dur ? Math.min(100, Math.max(0, (s.currentTime / dur) * 100)) : 0;
+    const seekingHere = !!(this._mpSeeking && s.seeking);
+    $('.sw-mp-fill').style.width = pct + '%';
+    $('.sw-mp-thumb').style.left = pct + '%';
+    $('.sw-mp-bar-hit').classList.toggle('is-seeking', seekingHere);
+    const tip = $('.sw-mp-timetip');
+    tip.classList.toggle('is-show', seekingHere && dur > 0);
+    if (seekingHere && dur > 0) {
+      tip.textContent = fmtTime(s.currentTime) + ' / ' + fmtTime(dur);
+      tip.style.left = Math.min(372, Math.max(48, 20 + (pct / 100) * 380)) + 'px';
+    }
     const key = [s.theme, s.lang, track && track.id, track && track.cover, s.cacheRev, s.playing, loading, s.playMode, canStep, this._mpListOpen, this._mpLyricsOpen].join('\n');
     if (key !== this._mpShown) {
       this._mpShown = key;
