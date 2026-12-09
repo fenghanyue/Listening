@@ -58,6 +58,13 @@ const server = http.createServer(async (req, res) => {
 
   const reqUrl = new URL(req.url, `http://localhost:${PORT}`);
 
+  // 轻量保活：仅返回状态码，不读取或传输播放器首页。
+  if (reqUrl.pathname === '/health' && (req.method === 'GET' || req.method === 'HEAD')) {
+    res.writeHead(204, { 'Cache-Control': 'no-store' });
+    res.end();
+    return;
+  }
+
   // ---- 代理路由 ----
 
   if (req.url.startsWith('/sc-client-id')) {
@@ -137,6 +144,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, () => {
   console.log(`listening server on :${PORT}`);
   console.log('  /                  — Listening Player.dc.html');
+  console.log('  /health            — lightweight health check');
   console.log('  /proxy?url=...     — basic forward');
   console.log('  /stream?url=...    — streaming forward (audio)');
   console.log('  /sc-client-id      — get SoundCloud client_id');
@@ -147,7 +155,7 @@ server.listen(PORT, () => {
 // 本机开发没有这个变量时不会启用。只能防止睡着，真睡着了还是得靠外部请求唤醒（见 .github/workflows/keep-alive.yml）。
 if (process.env.RENDER_EXTERNAL_URL) {
   setInterval(() => {
-    fetch(process.env.RENDER_EXTERNAL_URL).catch(() => {});
+    fetch(`${process.env.RENDER_EXTERNAL_URL.replace(/\/+$/, '')}/health`).catch(() => {});
   }, 10 * 60 * 1000);
 }
 
