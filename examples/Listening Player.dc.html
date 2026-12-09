@@ -514,15 +514,15 @@ if ('serviceWorker' in navigator) {
 
     /* ---------- 迷你播放器（Chrome / Edge 的 Document Picture-in-Picture 小窗）：小窗里的内容不归 dc-runtime 管，
        打开时把主页面的样式整份搬过去，所以写在这里也生效。
-       固定尺寸：默认歌词态 420×160（MINI_PLAYER_W / MINI_PLAYER_LYRICS_H，上 100 播放器 + 下 60 两行滚词）、
+       固定尺寸：默认歌词态 420×148（MINI_PLAYER_W / MINI_PLAYER_LYRICS_H，上 100 播放器 + 下 48 两行滚词）、
        收起歌词后的普通态 420×100（MINI_PLAYER_H）、弹出播放队列时 420×420（MINI_PLAYER_LIST_H）。里面的东西不跟着窗口变
        （只有队列的高度跟着窗口，最多 420）；用户把窗口拖大了，内容照旧贴在左上角，在小窗里点一下就缩回这个尺寸
        （见 fitMiniPlayer）。小窗只能按住 Chrome 画的标题栏拖，网页挪不了它，app-region: drag 在这里也不管用。
        播放器那一块始终保持 420×100：左边 68 封面；右边歌名 + 歌手 — 专辑一行、一排七个键（播放模式、上一首、播放、
-       下一首、歌词、播放队列、回到网页）；底部左右缩进 20px 是一条带居中瑞士红方块的可拖动进度条（有歌词时正好在歌词
-       正上方并充当分割线，收起歌词时稳在底部不裁切）。歌词区与播放队列都展开在播放器下方，两者互斥 ---------- */
+       下一首、歌词、播放队列、回到网页）；底部左右缩进 20px 是一条带居中瑞士红方块的可拖动进度条（有歌词时正好居中
+       在封面控件与下方歌词之间，收起歌词时位置不变且不裁切）。歌词区与播放队列都展开在播放器下方，两者互斥 ---------- */
     .sw-mp { width: 420px; height: 100px; margin: 0; display: flex; flex-direction: column; overflow: hidden; background: var(--bg); color: var(--ink); }
-    .sw-mp.is-lyrics { height: 160px; }
+    .sw-mp.is-lyrics { height: 148px; }
     /* 弹出播放队列：跟着窗口高度走，最多 420。点下去那一刻窗口还没加高，队列先是 0 高、播放器不动，窗口加高了队列才露出来 */
     .sw-mp.is-list { height: clamp(100px, 100vh, 420px); }
     .sw-mp-player { flex: 0 0 100px; position: relative; display: flex; align-items: center; gap: 16px; padding: 12px 20px 20px; }
@@ -531,18 +531,19 @@ if ('serviceWorker' in navigator) {
     .sw-mp-meta { display: flex; align-items: center; gap: 10px; font-size: 13px; line-height: 18px; white-space: nowrap; }
     .sw-mp-t { font-weight: 700; flex-shrink: 0; max-width: 55%; overflow: hidden; text-overflow: ellipsis; }
     .sw-mp-a { min-width: 0; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; }
-    /* 七个键两头贴边、中间等距 */
+    /* 七个键两头贴边、中间等距；所有常态按钮统一主墨色 var(--ink)，激活态亮瑞士红 */
     .sw-mp-ctrls { display: flex; justify-content: space-between; align-items: center; margin: 10px -8px 0; }
     .sw-mp-ctrls button { width: 36px; height: 36px; display: flex; align-items: center; justify-content: center; color: var(--ink); flex-shrink: 0; }
     .sw-mp-ctrls .ms { font-size: 22px; }
-    .sw-mp-ctrls .sw-mp-lykey { font-size: 12px; font-weight: 700; line-height: 1; white-space: nowrap; }
-    .sw-mp-ctrls .is-dim { color: var(--ink-2); }
+    .sw-mp-ctrls .sw-mp-lykey { font-size: 17px; font-weight: 700; line-height: 1; white-space: nowrap; }
+    html[lang="en"] .sw-mp-ctrls .sw-mp-lykey { font-size: 13px; letter-spacing: -.02em; }
+    .sw-mp-ctrls .is-dim { color: var(--ink); }
     .sw-mp-ctrls .is-on { color: var(--red); }
-    .sw-mp-ctrls .sw-mp-skip .ms { font-size: 28px; font-variation-settings: 'FILL' 1; }
-    .sw-mp-ctrls .sw-mp-play { width: 40px; height: 40px; background: var(--red); color: var(--on-red); }
-    .sw-mp-ctrls .sw-mp-play .ms { font-size: 28px; font-variation-settings: 'FILL' 1; }
-    /* 「回到网页」：一排的最右边，比别的键淡一点 */
-    .sw-mp-ctrls .sw-mp-back { color: var(--ink-2); }
+    .sw-mp-ctrls .sw-mp-skip .ms { font-size: 26px; font-variation-settings: 'FILL' 1; }
+    .sw-mp-ctrls .sw-mp-play { width: 38px; height: 38px; background: var(--red); color: var(--on-red); }
+    .sw-mp-ctrls .sw-mp-play .ms { font-size: 26px; font-variation-settings: 'FILL' 1; }
+    /* 「回到网页」：一排的最右边，与其余常态按钮统一主墨色 */
+    .sw-mp-ctrls .sw-mp-back { color: var(--ink); }
     /* 可拖动进度条：左右各缩 20px 与封面、歌词左沿对齐；居中瑞士红方块常驻，拖动时放大并浮出实时时间 */
     .sw-mp-bar-hit { position: absolute; left: 20px; right: 20px; bottom: 1px; height: 16px; display: flex; align-items: center; cursor: pointer; touch-action: none; z-index: 2; }
     .sw-mp-bar { position: relative; width: 100%; height: 2px; background: var(--rule); transition: height .12s; }
@@ -552,17 +553,17 @@ if ('serviceWorker' in navigator) {
     .sw-mp-bar-hit.is-seeking .sw-mp-thumb { width: 12px; height: 12px; transition: none; }
     .sw-mp-timetip { position: absolute; bottom: 17px; left: 48px; transform: translateX(-50%); padding: 1px 6px; font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; background: var(--ink); color: var(--bg); pointer-events: none; white-space: nowrap; opacity: 0; transition: opacity .12s; z-index: 3; }
     .sw-mp-timetip.is-show { opacity: 1; }
-    /* 歌词区（420×60）：紧贴在 420×100 播放器下面，上方由缩进进度条自然分隔，全宽两行连续向上滚动（当前红字 + 下一句灰字） */
-    .sw-mp-lypanel { display: none; flex: 0 0 60px; height: 60px; overflow: hidden; align-items: center; justify-content: center; }
+    /* 歌词区（420×48）：紧贴在 420×100 播放器下面，让进度条上下距对称、顶底留白对称，全宽两行连续向上滚动（当前红字 + 下一句灰字） */
+    .sw-mp-lypanel { display: none; flex: 0 0 48px; height: 48px; overflow: hidden; align-items: center; justify-content: center; }
     .sw-mp.is-lyrics .sw-mp-lypanel { display: flex; }
-    .sw-mp-lyview { position: relative; width: 100%; height: 60px; overflow: hidden; }
+    .sw-mp-lyview { position: relative; width: 100%; height: 48px; overflow: hidden; }
     .sw-mp-lytrack { position: absolute; left: 0; right: 0; top: 0; transition: transform .4s ease; }
-    /* 每行高度 22px 与顶距 7px 和 JS 里的 MINI_PLAYER_LYRICS_ROW_H / MINI_PLAYER_LYRICS_TOP 是同一组数，改一处要改另一处 */
-    .sw-mp-ly { height: 22px; padding: 0 20px; display: flex; align-items: center; font-size: 12px; line-height: 1.2; color: var(--ink-2); opacity: 0; transition: opacity .35s ease, color .25s ease; user-select: none; }
+    /* 每行高度 20px 与顶距 0px 和 JS 里的 MINI_PLAYER_LYRICS_ROW_H / MINI_PLAYER_LYRICS_TOP 是同一组数，改一处要改另一处 */
+    .sw-mp-ly { height: 20px; padding: 0 20px; display: flex; align-items: center; font-size: 12px; line-height: 20px; color: var(--ink-2); opacity: 0; transition: opacity .35s ease, color .25s ease; user-select: none; }
     .sw-mp-ly > span { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .sw-mp-ly.is-cur { color: var(--red); font-size: 15px; font-weight: 700; opacity: 1; }
     .sw-mp-ly.is-next { opacity: 1; }
-    .sw-mp-lyempty { width: 100%; padding: 0 20px; font-size: 12px; color: var(--ink-2); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .sw-mp-lyempty { width: 100%; padding: 0 20px 4px; font-size: 12px; color: var(--ink-2); text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .sw-mp-lypanel.is-empty .sw-mp-lyview { display: none; }
     .sw-mp-lypanel:not(.is-empty) .sw-mp-lyempty { display: none; }
     /* 播放队列：在整个播放器下面，跟主播放器的「队列」同一个样子；每行 上移 / 下移 / 移出队列 */
@@ -1716,14 +1717,14 @@ function playlistLabel(p) {
 // 1600 是内容区（1040）+ 歌词栏最窄（360）+ 播放栏（400）再留一点余量；再窄就没有多出来的空白可填了
 const LYRICS_COL_QUERY = '(min-width: 1600px) and (min-height: 560px)';
 // 迷你播放器的固定尺寸，和 CSS 里 .sw-mp 的宽高是同一组数，改一处要改另一处：
-// 默认歌词态 420×160（上 100 播放器 + 下 60 两行滚词），普通态 420×100，弹出播放队列时 420×420；
-// 滚词行高 22px 与顶距 7px 和 .sw-mp-ly 对应
+// 默认歌词态 420×148（上 100 播放器 + 下 48 两行滚词），普通态 420×100，弹出播放队列时 420×420；
+// 滚词行高 20px 与顶距 0px 和 .sw-mp-ly 对应
 const MINI_PLAYER_W = 420;
 const MINI_PLAYER_H = 100;
-const MINI_PLAYER_LYRICS_H = 160;
+const MINI_PLAYER_LYRICS_H = 148;
 const MINI_PLAYER_LIST_H = 420;
-const MINI_PLAYER_LYRICS_ROW_H = 22;
-const MINI_PLAYER_LYRICS_TOP = 7;
+const MINI_PLAYER_LYRICS_ROW_H = 20;
+const MINI_PLAYER_LYRICS_TOP = 0;
 
 // 播放模式（playMode 0 / 1 / 2）的图标：主播放器和迷你播放器共用。名字在 STRINGS.playModes（playModeLabel）
 const PLAY_MODE_ICONS = ['repeat', 'shuffle', 'repeat_one'];
@@ -3255,7 +3256,7 @@ class Component extends DCLogic {
     this._mpWin = win;
     this.resetMiniPlayerMarks();
     // Chrome 按上回关掉时的大小打开：上回是开着播放队列关的（窗口是高的），这回也把队列展开，免得下面空一大块；
-    // 其余情况默认直接进入 420×160 两行歌词态
+    // 其余情况默认直接进入 420×148 两行歌词态
     if (win.innerHeight >= (MINI_PLAYER_LYRICS_H + MINI_PLAYER_LIST_H) / 2) {
       this.toggleMiniPlayerList();
     } else {
@@ -3284,7 +3285,7 @@ class Component extends DCLogic {
     this._mpCenterPending = false;
   }
 
-  // 歌词态（420×160）与普通态（420×100）互切，与播放队列互斥：打开歌词会自动收起队列并补拉当前曲目歌词
+  // 歌词态（420×148）与普通态（420×100）互切，与播放队列互斥：打开歌词会自动收起队列并补拉当前曲目歌词
   toggleMiniPlayerLyrics() {
     const win = this._mpWin;
     if (!win) return;
@@ -3473,7 +3474,7 @@ class Component extends DCLogic {
     });
   }
 
-  // 下方歌词区（420×60）：全宽两行连续向上滚动（第一行当前句红字 + 第二行下一句灰字），歌词来自接口一律用 textContent 填；
+  // 下方歌词区（420×48）：全宽两行连续向上滚动（第一行当前句红字 + 第二行下一句灰字），歌词来自接口一律用 textContent 填；
   // 同一首歌播放时仅在切行时挪 transform
   syncMiniPlayerLyrics(s, track) {
     const win = this._mpWin;

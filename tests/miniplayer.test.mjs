@@ -1,6 +1,6 @@
 // 迷你播放器（不联网）：电脑上的 Chrome / Edge 点音量那一排的按钮，播放器单独弹成一个浮在所有窗口最上面的小窗
-// （Document Picture-in-Picture）。默认进入 420×160 歌词态（上面保持 420×100 播放器 + 底部缩进 20px 可拖动进度条，
-// 下面展开 60px 全宽两行连续滚词）；点「词 / LYR」可收起回 420×100 普通态，再点重新展开；播放队列（420×420）与歌词态互斥，
+// （Document Picture-in-Picture）。默认进入 420×148 歌词态（上面保持 420×100 播放器 + 底部缩进 20px 可拖动进度条，
+// 下面展开 48px 全宽两行连续滚词）；点「词 / LYR」可收起回 420×100 普通态，再点重新展开；播放队列（420×420）与歌词态互斥，
 // 弹在播放器下面，每行能上移 / 下移 / 移出；跟着主题换黑白、跟着界面语言换中英文；「回到网页」关掉小窗。startTrack 换成只记一笔的假函数。
 // 注意两点：
 // - 不能用 page.route / ctx.route 拦请求：Playwright 一拦，搬到小窗里的样式表就加载不出来（图标变成一串英文）。
@@ -66,10 +66,13 @@ const openMini = async () => {
 const view = (mp) => mp.evaluate(() => {
   const $ = (s) => document.querySelector(s);
   const r = (el) => { const b = el.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height, r: b.right, b: b.bottom }; };
-  // 下面那一排键：按顺序记下是哪个键、在哪儿
-  const ctrls = [...document.querySelectorAll('.sw-mp-ctrls > button')].map(b => ({ act: b.getAttribute('data-act'), ...r(b) }));
+  // 下面那一排键：按顺序记下是哪个键、在哪儿、字色
+  const ctrls = [...document.querySelectorAll('.sw-mp-ctrls > button')].map(b => ({
+    act: b.getAttribute('data-act'), color: getComputedStyle(b).color, ...r(b),
+  }));
   const listIcon = $('[data-act="list"] .ms');
   const lyBtn = $('[data-act="lyrics"]');
+  const lyKey = $('.sw-mp-lykey');
   const lyPanel = $('.sw-mp-lypanel');
   const lyView = $('.sw-mp-lyview');
   const lyEmpty = $('.sw-mp-lyempty');
@@ -86,9 +89,11 @@ const view = (mp) => mp.evaluate(() => {
   });
   return {
     theme: document.documentElement.getAttribute('data-app-theme'), bg: getComputedStyle(document.body).backgroundColor,
+    ink: getComputedStyle(document.body).color,
     title: $('.sw-mp-t').textContent, artist: $('.sw-mp-a').textContent, cover: $('.sw-mp-cover').textContent, coverBox: r($('.sw-mp-cover')),
     metaButtons: document.querySelectorAll('.sw-mp-meta button').length,
     ctrls, row: r($('.sw-mp-ctrls')), listIcon: [listIcon.textContent, getComputedStyle(listIcon).transform],
+    lyKeyFontSize: parseFloat(getComputedStyle(lyKey).fontSize),
     play: [$('[data-act="play"] .ms').textContent, $('[data-act="play"]').getAttribute('aria-label'), $('[data-act="play"]').disabled],
     mode: [$('[data-act="mode"] .ms').textContent, $('[data-act="mode"]').getAttribute('aria-label'), $('[data-act="mode"]').className],
     lyricsBtn: [lyBtn.textContent, lyBtn.getAttribute('aria-label'), lyBtn.classList.contains('is-on'), lyBtn.getAttribute('aria-pressed')],
@@ -152,32 +157,35 @@ await wait(100);
 st = { gone, open: await L(`return logic.state.miniPlayerOpen;`), cls: await btn.getAttribute('class') };
 check('the button closes it again', st.gone && !st.open && st.cls.includes('is-dim'), st);
 
-// ---- 默认打开：420×160 上下歌词态（上 100 播放器 + 底部缩进 20px 可拖进度条 + 下 60 两行滚词），自动补拉歌词 ----
+// ---- 默认打开：420×148 上下歌词态（上 100 播放器 + 底部缩进 20px 可拖进度条 + 下 48 两行滚词），自动补拉歌词 ----
 await seed({ currentTime: 60 });
 await page.evaluate(() => {
   const orig = documentPictureInPicture.requestWindow.bind(documentPictureInPicture);
-  documentPictureInPicture.requestWindow = async (o) => { window.__mpOpts = o; const w = await orig(o); w.innerHeight = 160; return w; };
+  documentPictureInPicture.requestWindow = async (o) => { window.__mpOpts = o; const w = await orig(o); w.innerHeight = 148; return w; };
 });
 mp = await openMini();
-await mp.setViewportSize({ width: 420, height: 160 });
+await mp.setViewportSize({ width: 420, height: 148 });
 await wait(150);
 const opts = await page.evaluate(() => window.__mpOpts);
-check('asks for 420×160, hides Chrome\'s own back-to-tab button, lets Chrome reopen it where the user left it',
-  opts.width === 420 && opts.height === 160 && opts.disallowReturnToOpener === true && !('preferInitialWindowPlacement' in opts), opts);
+check('asks for 420×148, hides Chrome\'s own back-to-tab button, lets Chrome reopen it where the user left it',
+  opts.width === 420 && opts.height === 148 && opts.disallowReturnToOpener === true && !('preferInitialWindowPlacement' in opts), opts);
 let v = await view(mp);
-check('opens directly in 420×160 stacked lyrics mode with 420×100 player on top, 420×60 lyrics below, and auto-fetches lyrics',
-  v.lyricsOpen && !v.list && v.body.w === 420 && v.body.h === 160
+check('opens directly in 420×148 stacked lyrics mode with 420×100 player on top, 420×48 lyrics below, and auto-fetches lyrics',
+  v.lyricsOpen && !v.list && v.body.w === 420 && v.body.h === 148
   && v.player.y === 0 && v.player.h === 100 && v.lyPanelVisible
-  && v.lyPanelBox.x === 0 && v.lyPanelBox.y === 100 && v.lyPanelBox.w === 420 && v.lyPanelBox.h === 60
+  && v.lyPanelBox.x === 0 && v.lyPanelBox.y === 100 && v.lyPanelBox.w === 420 && v.lyPanelBox.h === 48
   && (await L(`return logic.__lyricsAsked;`)) === 1,
   { body: v.body, player: v.player, panel: v.lyPanelBox, asked: await L(`return logic.__lyricsAsked;`) });
 const openActs = v.ctrls.map(c => c.act).join();
 const openOneRow = v.ctrls.every(c => Math.abs((c.y + c.h / 2) - (v.ctrls[0].y + v.ctrls[0].h / 2)) <= 0.5)
   && v.ctrls.every((c, i) => i === 0 || c.x > v.ctrls[i - 1].r);
-check('top player keeps 68×68 cover and all 7 buttons cleanly on one row with 词 active',
+const byAct = Object.fromEntries(v.ctrls.map(c => [c.act, c]));
+check('top player keeps 68×68 cover, 38×38 play, 17px 词 key, and unified ink-black non-active buttons',
   openActs === 'mode,prev,play,next,lyrics,list,back' && openOneRow && v.coverBox.w === 68 && v.coverBox.h === 68
-  && v.coverBox.y === 12 && v.row.r <= 420 && v.lyricsBtn[0] === '词' && v.lyricsBtn[2] === true && v.lyricsBtn[3] === 'true',
-  { openActs, openOneRow, cover: v.coverBox, row: v.row, lyricsBtn: v.lyricsBtn });
+  && v.coverBox.y === 12 && v.row.r <= 420 && byAct.play.w === 38 && byAct.play.h === 38
+  && v.lyricsBtn[0] === '词' && v.lyricsBtn[2] === true && v.lyricsBtn[3] === 'true' && v.lyKeyFontSize === 17
+  && ['mode', 'prev', 'next', 'list', 'back'].every(a => byAct[a].color === v.ink),
+  { openActs, openOneRow, cover: v.coverBox, play: byAct.play, lyKeyFontSize: v.lyKeyFontSize, ink: v.ink, colors: Object.fromEntries(v.ctrls.map(c => [c.act, c.color])) });
 check('inset progress bar aligns at 20px margins with always-visible centered red thumb inside 100px',
   v.barHit.x === 20 && v.barHit.w === 380 && v.thumbVisible && v.thumbBox.w === 8 && v.thumbBox.h === 8
   && Math.abs((v.thumbBox.y + v.thumbBox.h / 2) - (v.barBox.y + v.barBox.h / 2)) <= 1
@@ -186,17 +194,17 @@ check('inset progress bar aligns at 20px margins with always-visible centered re
 check('icons draw as icons (the icon font loaded in the small window) and none is hidden', v.wideIcons.length === 0 && v.hiddenIcons.length === 0, [...v.wideIcons, ...v.hiddenIcons]);
 check('every button has a screen-reader label', v.unlabeled.length === 0, v.unlabeled);
 
-// 歌词区加载中与暂无歌词状态：窗口保持 420×160 不变
+// 歌词区加载中与暂无歌词状态：窗口保持 420×148 不变
 await L(`logic.patch({ lyrics: [], lyricsTrackId: null, lyricsLoading: true });`);
 await wait(120);
 v = await view(mp);
 check('shows pulsing 歌词加载中… in lyrics drawer while loading',
-  v.lyEmpty && v.lyEmptyText === '歌词加载中…' && v.lyEmptyPulsing && v.body.h === 160, v.lyEmptyText);
+  v.lyEmpty && v.lyEmptyText === '歌词加载中…' && v.lyEmptyPulsing && v.body.h === 148, v.lyEmptyText);
 await L(`logic.patch({ lyrics: [], lyricsTrackId: 2, lyricsLoading: false });`);
 await wait(120);
 v = await view(mp);
 check('shows steady 暂无歌词 in lyrics drawer when unavailable',
-  v.lyEmpty && v.lyEmptyText === '暂无歌词' && !v.lyEmptyPulsing && v.body.h === 160, v.lyEmptyText);
+  v.lyEmpty && v.lyEmptyText === '暂无歌词' && !v.lyEmptyPulsing && v.body.h === 148, v.lyEmptyText);
 
 // 全宽两行连续向上滚动歌词（当前句在顶槽 + 下一句紧跟其下）+ 超长句末尾省略号 + 纯展示不跳进度
 await L(`logic.patch({ lyrics: arg, lyricsTrackId: 2, lyricsLoading: false, currentTime: 10 });`, SAMPLE_LYRICS);
@@ -206,10 +214,10 @@ const curRow = v.lyRows[2];
 const nextRow = v.lyRows[3];
 check('renders full-width 2-line rolling lyrics (current red on top + next line below) with long line truncated by ellipsis',
   !v.lyEmpty && v.lyRows.length === 5 && curRow.cur && !nextRow.cur
-  && Math.abs(curRow.y - (v.lyViewBox.y + 7)) <= 1.5
+  && Math.abs(curRow.y - v.lyViewBox.y) <= 1.5 && Math.abs(curRow.h - 20) <= 0.5
   && Math.abs(nextRow.y - curRow.b) <= 1.5 && nextRow.b <= v.lyViewBox.b + 1 && curRow.ellipsis,
   { lyViewBox: v.lyViewBox, curRow, nextRow });
-// 给进度条设个显眼进度再截白底/黑底/英文图，方便直观看居中红方块
+// 给进度条设个显眼进度再截白底/黑底/英文图，方便直观看居中红方块与按钮协调度
 await L(`logic.patch({ currentTime: 10 });`);
 await wait(150);
 await shot(mp, 'lyrics');
@@ -222,10 +230,10 @@ await L(`logic.patch({ currentTime: 16 });`);
 await wait(500);
 v = await view(mp);
 check('advancing currentTime scrolls the next lyric line into the top slot and highlights it',
-  v.lyRows[3].cur && !v.lyRows[2].cur && Math.abs(v.lyRows[3].y - (v.lyViewBox.y + 7)) <= 1.5,
+  v.lyRows[3].cur && !v.lyRows[2].cur && Math.abs(v.lyRows[3].y - v.lyViewBox.y) <= 1.5,
   v.lyRows[3]);
 
-// 暗色主题与英文下的 420×160 歌词态截图
+// 暗色主题与英文下的 420×148 歌词态截图
 await L(`logic.patch({ theme: 'dark', currentTime: 10 });`);
 await wait(500);
 const darkLyrics = await view(mp);
@@ -234,9 +242,9 @@ await L(`logic.setLang('en');`);
 await wait(150);
 const enLyrics = await view(mp);
 await shot(mp, 'lyrics-en');
-check('lyrics mode switches to dark theme and English LYR badge',
-  darkLyrics.theme === 'dark' && enLyrics.lyricsBtn[0] === 'LYR' && enLyrics.lyricsBtn[1] === 'Lyrics',
-  { darkTheme: darkLyrics.theme, enBtn: enLyrics.lyricsBtn });
+check('lyrics mode switches to dark theme and English 13px LYR badge',
+  darkLyrics.theme === 'dark' && enLyrics.lyricsBtn[0] === 'LYR' && enLyrics.lyricsBtn[1] === 'Lyrics' && enLyrics.lyKeyFontSize === 13,
+  { darkTheme: darkLyrics.theme, enBtn: enLyrics.lyricsBtn, enSize: enLyrics.lyKeyFontSize });
 await L(`logic.setLang('zh'); logic.patch({ theme: 'light' });`);
 await wait(150);
 
@@ -275,14 +283,14 @@ await wait(120);
 check('with lyrics open, changing songs while paused auto-fetches lyrics',
   (await L(`return logic.__lyricsAsked;`)) === askedBeforeLyricsSwitch + 1);
 
-// 拖大歌词小窗：内容固定 420×160 贴在左上角
+// 拖大歌词小窗：内容固定 420×148 贴在左上角
 await mp.setViewportSize({ width: 640, height: 300 });
 await wait(120);
 v = await view(mp);
 check('dragging the lyrics window bigger does not stretch it',
-  v.body.x === 0 && v.body.y === 0 && v.body.w === 420 && v.body.h === 160, v.body);
+  v.body.x === 0 && v.body.y === 0 && v.body.w === 420 && v.body.h === 148, v.body);
 
-// ---- 点「词」收起歌词：切回 420×100 普通迷你播放器，进度条位置纹丝不动且滑块不裁边 ----
+// ---- 点「词」收起歌词：切回 420×100 普通迷你播放器，进度条位置纹丝不动且滑块不裁边，收起态「词」也统一主墨色 ----
 await seed({ currentTime: 70 });
 await page.evaluate(() => { const a = document.getElementById('player-audio'); a.removeAttribute('src'); a.load(); });
 await wait(100);
@@ -290,11 +298,13 @@ await mp.click('[data-act="lyrics"]');
 await mp.setViewportSize({ width: 420, height: 100 });
 await wait(150);
 v = await view(mp);
-check('clicking 词 folds lyrics away into the 420×100 normal mini player with unclipped centered thumb',
+const foldedByAct = Object.fromEntries(v.ctrls.map(c => [c.act, c]));
+check('clicking 词 folds lyrics away into the 420×100 normal mini player with unclipped centered thumb and ink-black 词 key',
   !v.lyricsOpen && !v.list && !v.lyPanelVisible && v.body.w === 420 && v.body.h === 100 && v.player.y === 0 && v.player.h === 100
   && v.lyricsBtn[2] === false && v.lyricsBtn[3] === 'false'
+  && ['mode', 'prev', 'next', 'lyrics', 'list', 'back'].every(a => foldedByAct[a].color === v.ink)
   && v.barHit.x === 20 && v.barHit.w === 380 && v.thumbVisible && v.thumbBox.b <= 100,
-  { body: v.body, lyricsBtn: v.lyricsBtn, thumbBox: v.thumbBox });
+  { body: v.body, lyricsBtn: v.lyricsBtn, thumbBox: v.thumbBox, ink: v.ink, colors: Object.fromEntries(v.ctrls.map(c => [c.act, c.color])) });
 check('shows the current song: title, artist — album, cover letter',
   v.title === '第二首' && v.artist === '歌手乙 — 专辑二' && v.cover === '第', v);
 const acts = v.ctrls.map(c => c.act).join();
@@ -412,10 +422,10 @@ check('clicking the progress bar seeks (a quarter of 380px → 7.5s of 30s)', Ma
 await seed({ lyrics: SAMPLE_LYRICS, lyricsTrackId: 2 });
 await wait(100);
 await mp.click('[data-act="lyrics"]');
-await mp.setViewportSize({ width: 420, height: 160 });
+await mp.setViewportSize({ width: 420, height: 148 });
 await wait(100);
 v = await view(mp);
-check('clicking 词 from normal mode re-enters 420×160 lyrics mode', v.lyricsOpen && !v.list && v.body.h === 160);
+check('clicking 词 from normal mode re-enters 420×148 lyrics mode', v.lyricsOpen && !v.list && v.body.h === 148);
 // 从歌词态点队列 → 自动收起歌词并展开播放队列
 await mp.click('[data-act="list"]');
 await wait(120);
@@ -448,13 +458,13 @@ await mp.click('.sw-mp-row[data-id="4"]');
 await wait(120);
 v = await view(mp);
 check('clicking a row plays that song', JSON.stringify(await L(`return logic.__started;`)) === '[4]' && v.rows.find(r => r.cur).id === 4 && v.title === '第四首', v.rows);
-// 从播放队列点「词」→ 自动收起队列直接切回 420×160 歌词态
+// 从播放队列点「词」→ 自动收起队列直接切回 420×148 歌词态
 await mp.click('[data-act="lyrics"]');
-await mp.setViewportSize({ width: 420, height: 160 });
+await mp.setViewportSize({ width: 420, height: 148 });
 await wait(120);
 v = await view(mp);
-check('clicking 词 while queue is open closes queue and switches straight to 420×160 lyrics mode',
-  v.lyricsOpen && !v.list && v.body.h === 160);
+check('clicking 词 while queue is open closes queue and switches straight to 420×148 lyrics mode',
+  v.lyricsOpen && !v.list && v.body.h === 148);
 // 再切回普通态、测长队列居中
 await mp.click('[data-act="lyrics"]');
 await mp.setViewportSize({ width: 420, height: 100 });
