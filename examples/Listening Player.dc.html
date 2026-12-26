@@ -440,6 +440,11 @@ if ('serviceWorker' in navigator) {
     .sw-sheet-title { font-size: 20px; font-weight: 700; }
     .sw-sheet-sub { font-size: 13px; color: var(--ink-2); margin: 4px 0 16px; line-height: 1.5; overflow-wrap: anywhere; }
     .sw-sheet-foot { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-top: 16px; }
+    .sw-import-hint { overflow-wrap: anywhere; }
+    .sw-import-hint.is-replace { color: var(--red); }
+    .sw-import-undo { display: flex; align-items: center; gap: 12px; font-size: 13px; border-top: 1px solid var(--rule); padding: 8px 0; }
+    .sw-import-undo > span { flex: 1; overflow-wrap: anywhere; }
+    .sw-import-undo button { color: var(--red); flex-shrink: 0; }
     .dc-modal .sw-lib-row { min-height: 56px; }
     .sw-input {
       display: block; width: 100%; height: 48px; border: 0; border-bottom: 2px solid var(--ink); border-radius: 0; background: transparent;
@@ -775,6 +780,12 @@ label.sw-field-label { display: block; }
               <button class="sw-btn sw-btn-primary" onclick="{{ H.openCreateModal }}"><span class="ms">add</span>{{ L.newBtn }}</button>
             </div>
           </div>
+          <sc-if value="{{ v.canUndoImport }}">
+            <div class="sw-import-undo">
+              <span>{{ v.importUndoLabel }}</span>
+              <button class="sw-btn-text" onclick="{{ H.undoImport }}">{{ L.undoImport }}</button>
+            </div>
+          </sc-if>
           <div class="sw-lib-sec">
             <span class="sw-label">{{ L.deviceSection }}</span>
             <div class="sw-lib-list">
@@ -1167,12 +1178,18 @@ label.sw-field-label { display: block; }
       <div class="dc-modal dc-scrollbar" onclick="{{ H.stop }}" role="dialog" aria-label="{{ L.importPlaylist }}">
         <div class="sw-sheet-title">{{ L.importPlaylist }}</div>
         <div class="sw-sheet-sub">{{ L.importSub }}</div>
-        <input class="sw-input dc-input" value="{{ v.importUrl }}" onchange="{{ H.setImportUrl }}" onkeydown="{{ H.importKeyDown }}" placeholder="{{ L.importUrlPlaceholder }}" autofocus="{{ true }}" aria-label="{{ L.importUrlAria }}">
-        <input class="sw-input dc-input" value="{{ v.importPlaylistName }}" onchange="{{ H.setImportPlaylistName }}" onkeydown="{{ H.importKeyDown }}" placeholder="{{ L.importNamePlaceholder }}" aria-label="{{ L.playlistName }}">
-        <span class="sw-hint">{{ L.importHint }}</span>
+        <input class="sw-input dc-input" value="{{ v.importUrl }}" onchange="{{ H.setImportUrl }}" onkeydown="{{ H.importKeyDown }}" placeholder="{{ L.importUrlPlaceholder }}" autofocus="{{ true }}" aria-label="{{ L.importUrlAria }}" disabled="{{ v.importBusy }}">
+        <input class="sw-input dc-input" value="{{ v.importPlaylistName }}" onchange="{{ H.setImportPlaylistName }}" onkeydown="{{ H.importKeyDown }}" placeholder="{{ L.importNamePlaceholder }}" aria-label="{{ L.playlistName }}" disabled="{{ v.importBusy }}">
+        <sc-if value="{{ v.importHasTarget }}">
+          <div class="sw-seg">
+            <button class="{{ v.mergeClass }}" aria-pressed="{{ !v.importReplace }}" onclick="{{ H.importMerge }}" disabled="{{ v.importBusy }}">{{ L.importMerge }}</button>
+            <button class="{{ v.replaceClass }}" aria-pressed="{{ v.importReplace }}" onclick="{{ H.importReplace }}" disabled="{{ v.importBusy }}">{{ L.importReplace }}</button>
+          </div>
+        </sc-if>
+        <span class="{{ v.importHintClass }}" role="status">{{ v.importHint }}</span>
         <div class="sw-sheet-foot">
           <button class="sw-btn sw-btn-outline" onclick="{{ H.closeImportModal }}">{{ L.cancel }}</button>
-          <button class="sw-btn sw-btn-primary" onclick="{{ H.confirmImport }}">{{ L.importBtn }}</button>
+          <button class="sw-btn sw-btn-primary" onclick="{{ H.confirmImport }}" disabled="{{ v.importDisabled }}">{{ v.importSubmit }}</button>
         </div>
       </div>
     </div>
@@ -1450,12 +1467,22 @@ const STRINGS = {
   // 弹窗
   cancel: ['取消', 'Cancel'],
   importPlaylist: ['导入歌单', 'Import playlist'],
-  importSub: ['网易云歌单链接，或者本站导出的歌单字符串', 'A NetEase Cloud Music playlist link, or a playlist exported from this app'],
+  importSub: ['粘贴网易云音乐、QQ 音乐的公开歌单链接、分享文字或本站导出的歌单字符串。', 'Paste a public NetEase or QQ Music playlist link, a share message, or a playlist exported from this app.'],
   importUrlPlaceholder: ['粘贴歌单链接…', 'Paste a playlist link…'],
   importUrlAria: ['歌单链接或导出字符串', 'Playlist link or exported playlist'],
-  importNamePlaceholder: ['歌单名称（可选）', 'Playlist name (optional)'],
+  importNamePlaceholder: ['歌单名称（留空选「喜欢的音乐」）', 'Playlist name (blank for Liked Songs)'],
   playlistName: ['歌单名称', 'Playlist name'],
-  importHint: ['同名歌单会被直接覆盖；名称留空则整体替换「喜欢的音乐」（不是合并）', 'A playlist with the same name is replaced. Leave the name empty to replace “Liked Songs” entirely (not merged).'],
+  importMerge: ['合并去重', 'Merge'],
+  importReplace: ['覆盖', 'Replace'],
+  importMergeHint: [name => '保留「' + name + '」原有歌曲，只追加新歌。填写新名称可另建歌单。', name => 'Keep all songs in “' + name + '” and append new ones only. Enter a new name to create another playlist.'],
+  importReplaceHint: [name => '将替换「' + name + '」的全部歌曲，导入前需要再次确认。', name => 'All songs in “' + name + '” will be replaced. You’ll be asked to confirm.'],
+  importCreateHint: [name => '将新建歌单「' + name + '」，重复歌曲只保留一首。', name => 'Create “' + name + '” and skip duplicates.'],
+  confirmReplace: [(name, oldN, newN) => '确定将「' + name + '」原有的 ' + oldN + ' 首歌全部替换为导入的 ' + newN + ' 首吗？', (name, oldN, newN) => 'Replace all ' + enSongs(oldN) + ' in “' + name + '” with ' + enSongs(newN) + '?'],
+  undoImport: ['撤销导入', 'Undo import'],
+  lastImport: [name => '上次导入到「' + name + '」', name => 'Last import into “' + name + '”'],
+  importReading: [(n, total) => '正在读取 QQ 音乐歌单，已读取 ' + n + ' / ' + total + ' 首', (n, total) => 'Reading QQ Music playlist… ' + n + ' of ' + total + ' songs'],
+  importUndone: ['已撤销上次导入', 'Last import undone'],
+  importUnchanged: ['这些歌曲都已在歌单中', 'All songs are already in this playlist'],
   newPlaylist: ['新建歌单', 'New playlist'],
   newPlaylistSub: ['建好之后在搜索结果里点 ＋ 把歌加进来', 'Then tap + on search results to add songs.'],
   newPlaylistPlaceholder: ['歌单名称…', 'Playlist name…'],
@@ -1515,15 +1542,14 @@ const STRINGS = {
   searchFailed: ['搜索失败，请检查网络连接', 'Search failed. Check your connection.'],
   unliked: ['已取消喜欢', 'Removed from Liked Songs'],
   likedToast: ['已添加到喜欢的歌曲', 'Added to Liked Songs'],
-  importedReplaced: [(n, name) => `已导入 ${n} 首到「${name}」（覆盖了原有同名歌单）`, (n, name) => `Imported ${enSongs(n)} into “${name}” (replaced the playlist with that name)`],
+  librarySaveFailed: ['曲库保存失败，请检查设备存储空间或浏览器存储权限后重试', 'Library could not be saved. Check your storage space and permissions, then try again.'],
+  importedReplaced: [(n, name) => `已将「${name}」替换为导入的 ${n} 首歌`, (n, name) => `Replaced “${name}” with ${enSongs(n)}`],
   imported: [(n, name) => `已导入 ${n} 首到「${name}」`, (n, name) => `Imported ${enSongs(n)} into “${name}”`],
-  importedLiked: [n => `已导入 ${n} 首到「喜欢的音乐」（已整体覆盖原有收藏）`, n => `Imported ${enSongs(n)} into “Liked Songs” (replaced your previous likes)`],
   exportParseFailed: ['导出内容解析失败，检查一下是不是完整复制的', 'Couldn’t read this export. Check that you copied all of it.'],
   exportNoSongs: ['这段内容里没有歌曲', 'There are no songs in this text'],
-  linkUnsupported: ['暂不支持该链接，请粘贴网易云音乐或QQ音乐的歌单链接，或者导出字符串', 'This link isn’t supported. Paste a NetEase Cloud Music or QQ Music playlist link, or an exported playlist.'],
-  qqImportSoon: ['QQ音乐歌单导入正在开发中，先支持了网易云', 'Importing QQ Music playlists isn’t ready yet. NetEase playlists work.'],
-  shareLinkUnrecognized: ['识别不到分享链接，检查一下链接是否完整', 'Couldn’t recognize the link. Check that it’s complete.'],
-  resolvingShortLink: ['正在解析短链…', 'Resolving the short link…'],
+  linkUnsupported: ['请粘贴网易云音乐或 QQ 音乐的歌单链接，或者本站导出的歌单字符串', 'Paste a NetEase or QQ Music playlist link, or a playlist exported from this app.'],
+  qqUnavailable: ['无法读取 QQ 音乐歌单，请检查链接是否有效、歌单是否公开', 'Could not read this QQ Music playlist. Check the link and make sure the playlist is public.'],
+  importIncomplete: ['未能读到完整歌单，原歌单未改动，请稍后重试', 'Could not load the full playlist. Nothing was changed. Please try again.'],
   shortLinkFailed: ['短链解析失败，请从网页版复制完整歌单链接重试', 'Couldn’t resolve the short link. Copy the full playlist link from the website and try again.'],
   playlistIdUnrecognized: ['识别不到歌单 id，检查一下链接是否完整', 'Couldn’t find a playlist ID. Check that the link is complete.'],
   importing: ['正在导入歌单…', 'Importing playlist…'],
@@ -1546,7 +1572,6 @@ const STRINGS = {
   playRetrying: ['播放失败，正在重试…', 'Playback failed. Retrying…'],
   playSkipped: [title => `${title ? `《${title}》` : '这首歌'}播放失败，已跳过`, title => `Couldn’t play ${title ? `“${title}”` : 'this song'}. Skipped.`],
   playFailed: ['播放失败，请尝试其他音源', 'Playback failed. Try another source.'],
-  noPlayLink: ['暂无可用播放链接', 'No playable link for this song'],
   loadingLink: [title => `正在加载 "${title}" 的播放链接…`, title => `Loading “${title}”…`],
   offlineQueueNoneCached: ['离线中，播放队列里没有已缓存的歌', 'You’re offline, and nothing in the queue is cached'],
   trackNotCachedCachedOnly: ['已开启「只播已缓存」，这首还没缓存', 'Cached only is on, and this song isn’t cached yet'],
@@ -1873,12 +1898,21 @@ function loadCarLyrics() {
   try { return localStorage.getItem(CAR_LYRICS_STORAGE_KEY) === '1'; } catch (e) { return false; }
 }
 
-// 缓存 key 得用音源自己的真实曲目 id（哪个字段算"真实 id"跟 fetchQQDetails 的取值优先级保持一致），
-// 不能用 t.id——那是 normalizeTrack 每次分配的临时内部 id，同一首歌重新搜索/重新导入一次就会变，
-// 会导致明明本地已经缓存过音频，却因为 key 变了而查不到，重新联网下载一遍
+// 同一平台的歌曲在搜索、导入、缓存里共用一个标识。没有真实编号时保留原条目。
+function sourceSongId(t) {
+  return t.source === 'qq' ? (t.qqId || t.songMid || t.songid) : t.songid;
+}
+
 function audioCacheKey(t) {
-  const stableId = t.source === 'qq' ? (t.qqId || t.songMid || t.songid) : t.songid;
-  return `${t.source}:${stableId || t.id}`;
+  return t.source + ':' + (sourceSongId(t) || t.id);
+}
+
+function libraryKey(t) {
+  const id = sourceSongId(t);
+  if (!id || t.source === 'local' || /^(?:undefined|null)$/.test(id)) return null;
+  // 网易云缺失编号时生成的“搜索词-序号”可能指向不同的歌。
+  if (t.source === 'netease' && /-\d+$/.test(id)) return null;
+  return audioCacheKey(t);
 }
 
 // 连接只开一次、之后复用：原来每次读写都 indexedDB.open 一个新连接，缓存操作多了（已缓存列表要整表读）
@@ -2325,6 +2359,36 @@ function normalizeTrack(t) {
   return t;
 }
 
+function fillTrackInfo(target, source) {
+  for (const key of ['uid', 'songid', 'title', 'artist', 'album', 'cover', 'duration', 'lrc', 'lrcUrl', 'pageUrl', 'scPermalink', 'qqId', 'songMid']) {
+    if (!target[key] && source[key]) target[key] = source[key];
+  }
+}
+
+// 曲库优先，同一批里只保留首次出现的位置。复用原对象，让正在加载的歌词等仍能写回。
+function matchLibraryTracks(s, tracks, { enrich = true } = {}) {
+  const known = new Map();
+  for (const list of [s.queue, s.searchResults, s.recommendations]) {
+    for (const t of list) {
+      const key = libraryKey(t);
+      if (key && !known.has(key)) known.set(key, t);
+    }
+  }
+  const unique = new Set();
+  for (const raw of tracks) {
+    const key = libraryKey(raw);
+    let track = key && known.get(key);
+    if (track) {
+      if (enrich) fillTrackInfo(track, raw);
+    } else {
+      track = normalizeTrack(raw);
+      if (key) known.set(key, track);
+    }
+    unique.add(track);
+  }
+  return [...unique];
+}
+
 // ====================== 歌单导出/导入字符串编解码 ======================
 // 导出字符串格式：固定前缀 + base64 编码的精简数据，
 // 不用原始 JSON 直接展示是为了让粘贴/复制体验干净（单行、无换行、无特殊字符冲突）。
@@ -2393,7 +2457,7 @@ function trackToExportTuple(t) {
   const code = EXPORT_SOURCE_CODES[source] !== undefined ? EXPORT_SOURCE_CODES[source] : source;
   return [
     code,
-    String(source === 'qq' ? (t.qqId || t.songMid || t.songid) : t.songid),
+    String(sourceSongId(t)),
     t.title || '',
     t.artist || '',
     t.album || '',
@@ -2404,6 +2468,7 @@ function trackToExportTuple(t) {
 // 位置数组 -> 跟 v1 解出来的形状完全一致的 track 对象（source/songid/title/artist/album/cover），
 // normalizeTrack / applyImportedTracks / audioCacheKey / fetchXDetails 都只认这几个字段
 function exportTupleToTrack(arr) {
+  if (!Array.isArray(arr)) throw new Error('invalid track tuple');
   const [code, songid, title, artist, album, cover] = arr;
   const source = typeof code === 'number' ? (EXPORT_SOURCE_LIST[code] || String(code)) : code;
   return { source, songid, title, artist, album, cover };
@@ -2416,7 +2481,7 @@ function encodePlaylistExportV1(name, tracks) {
     name,
     tracks: onlineTracks.map(t => ({
       source: t.source,
-      songid: String(t.source === 'qq' ? (t.qqId || t.songMid || t.songid) : t.songid),
+      songid: String(sourceSongId(t)),
       title: t.title || '',
       artist: t.artist || '',
       album: t.album || '',
@@ -2461,13 +2526,38 @@ async function decodePlaylistExport(str) {
 // ====================== 本地持久化（歌单 / 喜欢 / 队列 / 播放进度） ======================
 const LIBRARY_STORAGE_KEY = 'listening-player-library-v1';
 
+// 修复旧存档里同一首歌的多个内部编号，一并转移歌单、收藏顺序和当前播放位置的引用。
+function mergeLibraryDuplicates(data) {
+  const first = new Map(), aliases = new Map(), queue = [];
+  for (const t of data.queue) {
+    const key = libraryKey(t);
+    const existing = key && first.get(key);
+    if (existing) {
+      aliases.set(t.id, existing.id);
+      fillTrackInfo(existing, t);
+    } else {
+      if (key) first.set(key, t);
+      queue.push(t);
+    }
+  }
+  const resolve = id => aliases.get(id) ?? id;
+  const remap = ids => Array.isArray(ids) ? [...new Set(ids.map(resolve))] : [];
+  data.queue = queue;
+  data.currentId = resolve(data.currentId);
+  data.playOrder = remap(data.playOrder);
+  data.likedOrder = remap(likedIdsOrdered(data));
+  data.liked = Object.fromEntries(data.likedOrder.map(id => [id, true]));
+  for (const p of data.playlists) if (p.trackIds) p.trackIds = remap(p.trackIds);
+  return data;
+}
+
 function loadPersistedLibrary() {
   try {
     const raw = localStorage.getItem(LIBRARY_STORAGE_KEY);
     if (!raw) return null;
     const data = JSON.parse(raw);
     if (!data || !Array.isArray(data.playlists) || !data.liked || !Array.isArray(data.queue)) return null;
-    return data;
+    return mergeLibraryDuplicates(data);
   } catch (e) {
     console.warn('读取本地歌单数据失败:', e);
     return null;
@@ -2479,8 +2569,10 @@ function savePersistedLibrary(s) {
     const { playlists, liked, likedOrder, queue, playOrder, currentId, currentTime, volume, adaptiveVolume, playMode } = s;
     const cleanQueue = queue.map(t => (t && t.source === 'local' && typeof t.cover === 'string' && t.cover.startsWith('blob:')) ? { ...t, cover: null } : t);
     localStorage.setItem(LIBRARY_STORAGE_KEY, JSON.stringify({ playlists, liked, likedOrder, queue: cleanQueue, playOrder, currentId, currentTime, volume, adaptiveVolume, playMode }));
+    return true;
   } catch (e) {
     console.warn('保存本地歌单数据失败:', e);
+    return false;
   }
 }
 
@@ -2535,9 +2627,9 @@ function saveSearchHistory(list) {
 // 先后完全对不上。likedOrder 才是真正记录顺序的地方，s.liked 只负责"是不是喜欢"这个布尔判断。
 // 兜底：likedOrder 里没有、但 s.liked 里有的 id（旧数据迁移/边界情况）追加在最后，不会丢歌。
 function likedIdsOrdered(s) {
-  const ordered = s.likedOrder.filter(id => s.liked[id]);
-  const extra = Object.keys(s.liked).map(Number).filter(id => !s.likedOrder.includes(id));
-  return [...ordered, ...extra];
+  const ordered = new Set(Array.isArray(s.likedOrder) ? s.likedOrder.filter(id => s.liked[id]) : []);
+  for (const id of Object.keys(s.liked)) if (s.liked[id]) ordered.add(Number(id));
+  return [...ordered];
 }
 
 // ====================== 自动切歌可靠性相关的可调参数 ======================
@@ -2774,7 +2866,7 @@ class Component extends DCLogic {
       mobileNowPlayingExpanded: false,
       toast: null, toastKey: 0,
       addModalId: null, createModalOpen: false, createName: '',
-      importModalOpen: false, importUrl: '', importPlaylistName: '',
+      importModalOpen: false, importUrl: '', importPlaylistName: '', importReplace: false, importBusy: false, importProgress: null, importUndo: null,
       shareModalOpen: false,
       playlists: [
         { id: 'liked', name: '喜欢的音乐', builtin: true, glyph: 'favorite', iconFill: 1, tileBg: 'linear-gradient(135deg,#ff8a80,#ff5c8a)' },
@@ -2808,9 +2900,7 @@ class Component extends DCLogic {
       ...base,
       playlists: persisted.playlists,
       liked: persisted.liked,
-      // 老数据没有 likedOrder 字段时，用当时 liked 里已有的 id 顺序兜底（不完美但不丢歌，
-      // 之后每次点喜欢/取消喜欢都会维护成正确的顺序）
-      likedOrder: Array.isArray(persisted.likedOrder) ? persisted.likedOrder : Object.keys(persisted.liked || {}).map(Number),
+      likedOrder: persisted.likedOrder,
       queue: persisted.queue,
       // 老数据没有 playOrder 字段时兜底成空，避免读到 undefined
       playOrder: Array.isArray(persisted.playOrder) ? persisted.playOrder : [],
@@ -2853,6 +2943,7 @@ class Component extends DCLogic {
     this.finishListening();
     this._recommendationEngine?.cancel();
     this._aiTestController?.abort();
+    this._importController?.abort();
     this._searchController?.abort();
     this._suggestController?.abort();
     window.removeEventListener('pagehide', this._onRecommendationPageHide);
@@ -2933,16 +3024,43 @@ class Component extends DCLogic {
     return probe.promise;
   }
 
-  persist() { savePersistedLibrary(this.state); }
+  persist() {
+    const saved = savePersistedLibrary(this.state);
+    if (!saved && !this._saveFailed) this.showToast(tr('librarySaveFailed'));
+    this._saveFailed = !saved;
+    return saved;
+  }
 
-  // playlists/liked 只存 trackId，真正的曲目数据都在 queue 里；
-  // 任何"给某个 id 建立引用"的操作（加入歌单/喜欢/播放）之前都要先确保这个 id 的曲目数据已经落在 queue 里，
-  // 否则歌单会显示数量但点进去看不到曲目（trackId 在 queue 里找不到对应数据）
-  ensureQueued(trackId) {
+  // 用户编辑先落盘再更新界面。配额不足时保留原内容，也不会被下一次进度保存偷偷提交。
+  commitLibrary(change) {
+    if (!savePersistedLibrary({ ...this.state, ...change })) {
+      this._saveFailed = true;
+      this.showToast(tr('librarySaveFailed'));
+      return false;
+    }
+    this._saveFailed = false;
+    this.patch(change);
+    return true;
+  }
+
+  // 歌单和播放队列只存编号。曲库增删时才重建索引，大歌单不必每次进度更新都逐首扫全库。
+  tracksById(s = this.state) {
+    if (this._indexedQueue !== s.queue) {
+      this._indexedQueue = s.queue;
+      this._tracksById = new Map(s.queue.map(t => [t.id, t]));
+    }
+    return this._tracksById;
+  }
+
+  findTrack(trackId) {
     const s = this.state;
-    if (s.queue.find(t => t.id === trackId)) return;
-    const track = s.searchResults.find(t => t.id === trackId) || s.recommendations.find(t => t.id === trackId);
-    if (track) this.patch(s2 => ({ queue: [...s2.queue, track] }));
+    return this.tracksById(s).get(trackId) || s.searchResults.find(t => t.id === trackId) || s.recommendations.find(t => t.id === trackId);
+  }
+
+  queueWith(tracks) {
+    const current = this.tracksById();
+    const added = tracks.filter(t => !current.has(t.id));
+    return added.length ? [...this.state.queue, ...added] : this.state.queue;
   }
 
   componentDidMount() {
@@ -3556,8 +3674,8 @@ class Component extends DCLogic {
     nativeListen('App', 'backButton', () => this.handleNativeBack());
     // 拔耳机 / 蓝牙耳机断开：正在放就暂停，免得突然外放
     nativeListen('AppShell', 'audioBecomingNoisy', () => {
-      if (this._audio && !this._audio.paused) {
-        this._audio.pause();
+      if (this.state.loadingTrackId != null || (this._audio && !this._audio.paused)) {
+        this.pausePlayback();
         this.showToast(tr('headphonesUnplugged'));
       }
     });
@@ -3767,6 +3885,7 @@ class Component extends DCLogic {
     this._audio = a;
 
     this._onTimeUpdate = () => {
+      if (this._mediaPositionPending && this._mediaSourceToken !== this._loadToken) return;
       const t = a.currentTime;
       if (!isFinite(t)) return;
       this.observeListening(a);
@@ -3804,12 +3923,14 @@ class Component extends DCLogic {
       }
     };
     this._onEnded = () => {
+      if (this._mediaSourceToken !== this._loadToken) return;
       this.finishListening();
       this.clearCurrentLocalProgress();
       this.syncMediaSessionPosition(true);
-      this.handleTrackEnd();
+      if (!this.handleTrackEnd()) this.unloadAudio();
     };
     this._onPlay = () => {
+      if (a.paused || this._mediaSourceToken !== this._loadToken) return;
       this.setState({ playing: true });
       mediaSessionBridge.setPlaybackState('playing');
       this._mediaBuffering = a.readyState < 3;
@@ -3826,10 +3947,14 @@ class Component extends DCLogic {
       // 会让手机锁屏/通知栏在每次自动切歌时短暂显示“已暂停”，可能被系统当成页面已经不在播媒体而收起
       // 通知、降低后台执行优先级，导致后台连续自动切歌失败。真正的暂停（用户点暂停按钮，或系统通知栏
       // 点暂停）此时 a.ended 一定是 false，不受影响。
-      if (a.ended) return;
+      if (a.ended || !a.paused) return;
       if ((this.state.loadingTrackId != null || this._mediaBuffering) && (!a.src || a.src === window.location.href)) return;
       this.flushListening();
       this.saveCurrentLocalProgress();
+      if (this.state.loadingTrackId != null && !a.error) {
+        this.pausePlayback();
+        return;
+      }
       this.setState({ playing: false });
       mediaSessionBridge.setPlaybackState('paused');
       this.syncMediaSessionPosition(true);
@@ -3854,6 +3979,7 @@ class Component extends DCLogic {
           && this._playRetriedForId !== track.id) {
         this._playRetriedForId = track.id;
         deleteCachedAudio(audioCacheKey(track));
+        this._detailJobs?.delete(track);
         track.audioUrl = null;
         track.detailsLoaded = false;
         track.scIsHLS = false;
@@ -3899,7 +4025,7 @@ class Component extends DCLogic {
       if (a.src && a.src !== window.location.href) a.play().catch(() => {});
       else if (!this.state.playing) this.togglePlay();
     });
-    mediaSessionBridge.setActionHandler('pause', () => a.pause());
+    mediaSessionBridge.setActionHandler('pause', () => this.pausePlayback());
     mediaSessionBridge.setActionHandler('previoustrack', () => this.stepTrack(-1));
     mediaSessionBridge.setActionHandler('nexttrack', () => this.stepTrack(1));
     // 通知栏 / 锁屏上拖进度条
@@ -4048,8 +4174,8 @@ class Component extends DCLogic {
     if (pid === 'liked') { this.toggleLike(trackId); return; }
     if (pid === CACHED_VIEW_ID) { this.deleteCachedTrack(this.state.queue.find(t => t.id === trackId)); return; }
     if (pid === LOCAL_VIEW_ID) { this.removeLocalTrack(trackId); return; }
-    this.patch(s => ({ playlists: s.playlists.map(p => p.id === pid ? { ...p, trackIds: (p.trackIds || []).filter(id => id !== trackId) } : p) }));
-    this.persist();
+    const playlists = this.state.playlists.map(p => p.id === pid ? { ...p, trackIds: (p.trackIds || []).filter(id => id !== trackId) } : p);
+    if (!this.commitLibrary({ playlists })) return;
     this.showToast(tr('removedFromPlaylist'));
   }
   deletePlaylist(id, e) {
@@ -4057,11 +4183,10 @@ class Component extends DCLogic {
     const pl = this.state.playlists.find(p => p.id === id);
     if (!pl || pl.builtin) return;
     if (!confirm(tr('confirmDeletePlaylist', playlistLabel(pl)))) return;
-    this.patch(s => ({
-      playlists: s.playlists.filter(p => p.id !== id),
-      viewingPlaylistId: s.viewingPlaylistId === id ? null : s.viewingPlaylistId,
-    }));
-    this.persist();
+    if (!this.commitLibrary({
+      playlists: this.state.playlists.filter(p => p.id !== id),
+      viewingPlaylistId: this.state.viewingPlaylistId === id ? null : this.state.viewingPlaylistId,
+    })) return;
     this.showToast(tr('playlistDeleted'));
   }
 
@@ -4140,13 +4265,9 @@ class Component extends DCLogic {
       const k = audioCacheKey(t);
       if (keys.has(k) && !keyToId.has(k)) keyToId.set(k, t.id);
     }
-    const restored = [];
-    for (const r of records) {
-      if (keyToId.has(r.id) || !r.meta || !r.meta.source) continue;
-      const t = normalizeTrack(trackFromCacheMeta(r.meta));
-      restored.push(t);
-      keyToId.set(r.id, t.id);
-    }
+    const missing = records.filter(r => !keyToId.has(r.id) && r.meta?.source);
+    const restored = missing.length ? matchLibraryTracks(this.state, missing.map(r => trackFromCacheMeta(r.meta))) : [];
+    for (const t of restored) keyToId.set(audioCacheKey(t), t.id);
     this._cachedKeys = keys;
     this._cachedRecords = records;
     this._cacheKeyToTrackId = keyToId;
@@ -4208,7 +4329,7 @@ class Component extends DCLogic {
   }
 
   isPlayableId(id, s = this.state) {
-    return this.isPlayable(s.queue.find(t => t.id === id), s);
+    return this.isPlayable(this.tracksById(s).get(id), s);
   }
 
   // 从 playOrder 的 fromIdx 出发往 dir 方向找下一首能放的（离线挑歌模式下跳过没缓存的），绕一圈。
@@ -4221,17 +4342,65 @@ class Component extends DCLogic {
     for (let step = 1; step <= n; step++) {
       if (step === n && !includeSelf && fromIdx >= 0) break;
       const id = order[(((fromIdx + dir * step) % n) + n) % n];
-      const t = s.queue.find(t2 => t2.id === id);
+      const t = this.tracksById(s).get(id);
       if (this.isPlayable(t, s)) return t;
     }
     return null;
   }
 
-  // 随机模式挑下一首：离线挑歌模式下只在能放的里面挑
-  pickShuffleNextId() {
+  resetShuffle() {
+    this._shuffle = null;
+    this._shufflePrefetchedNextId = null;
+    this._prefetchedForId = null;
+  }
+
+  shuffleState() {
+    if (!this._shuffle) {
+      const current = this.state.currentId;
+      this._shuffle = { played: new Set(current == null ? [] : [current]), past: [], future: [] };
+    }
+    return this._shuffle;
+  }
+
+  // 预取只选歌，不消费历史。上一首走实际听过的路径，后退后点下一首可以原路返回。
+  pickShuffleNextId(dir = 1) {
     const s = this.state;
-    const pool = this.isOfflineMode(s) ? s.playOrder.filter(id => this.isPlayableId(id, s)) : s.playOrder;
-    return pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
+    const pool = s.playOrder.filter(id => this.isPlayableId(id, s));
+    if (pool.length < 2) return pool[0] ?? null;
+    const { played, past, future } = this.shuffleState();
+    const history = dir < 0 ? past : future;
+    const candidates = new Set(pool);
+    candidates.delete(s.currentId);
+    while (history.length && !candidates.has(history[history.length - 1])) history.pop();
+    if (history.length) return history[history.length - 1];
+    if (dir < 0 && pool.includes(s.currentId)) return s.currentId;
+
+    // 一轮听完才重新洗牌。换轮也避开正在放的这首。
+    const fresh = [...candidates].filter(id => !played.has(id));
+    const choices = fresh.length ? fresh : [...candidates];
+    const pre = this._shufflePrefetchedNextId;
+    return choices.includes(pre) ? pre : choices[Math.floor(Math.random() * choices.length)];
+  }
+
+  rememberShuffle(id, dir) {
+    const s = this.state;
+    if (s.playMode !== 1 || s.currentId === id) return;
+    const { played, past, future } = this.shuffleState();
+    const back = dir < 0 && past[past.length - 1] === id;
+    const forward = dir > 0 && future[future.length - 1] === id;
+    if (back) past.pop();
+    else if (forward) future.pop();
+    else {
+      // 只把新选的歌计入本轮。跨轮后退再返回不应提前消耗本轮的候选。
+      future.length = 0;
+      if (dir > 0 && played.has(id)) played.clear();
+      played.add(id);
+    }
+    if (s.playOrder.includes(s.currentId)) {
+      const history = back ? future : past;
+      history.push(s.currentId);
+      if (history.length > Math.max(100, s.playOrder.length)) history.shift();
+    }
   }
 
   // 切页（顶栏三个图标）。设置页上的缓存占用以打开这一刻为准，进去时重读一次已缓存索引
@@ -5166,18 +5335,19 @@ class Component extends DCLogic {
   // name 是显示用的名字（内置项跟着界面语言，见 playlistLabel）
   // 列表显示 / 播放全部 / 导出 / 缓存全部都从这里取
   playlistContext(pid, s = this.state) {
+    const index = this.tracksById(s);
+    const tracksFor = ids => ids.map(id => index.get(id)).filter(Boolean);
     if (pid === CACHED_VIEW_ID) {
-      return { name: tr('cachedName'), virtual: true, tracks: this.cachedTrackIds().map(id => s.queue.find(t => t.id === id)).filter(Boolean) };
+      return { name: tr('cachedName'), virtual: true, tracks: tracksFor(this.cachedTrackIds()) };
     }
     if (pid === LOCAL_VIEW_ID) {
-      const localTracks = (s.localTrackIds || []).map(id => s.queue.find(t => t.id === id)).filter(Boolean);
-      return { name: tr('localName'), virtual: true, tracks: localTracks };
+      return { name: tr('localName'), virtual: true, tracks: tracksFor(s.localTrackIds || []) };
     }
     const pl = s.playlists.find(p => p.id === pid);
     if (!pl) return null;
     const ids = pid === 'liked' ? likedIdsOrdered(s) : (pl.trackIds || []);
     // 按歌单自己的顺序取曲目（不是曲库里的顺序——那只是曲目第一次被搜到/导入时落进去的顺序）
-    return { name: playlistLabel(pl), virtual: false, tracks: ids.map(id => s.queue.find(t => t.id === id)).filter(Boolean) };
+    return { name: playlistLabel(pl), virtual: false, tracks: tracksFor(ids) };
   }
 
   // 「缓存全部」：把歌单里还没缓存的歌一首一首下载下来（同时只下一首，不跟正在播放的歌抢太多网速）。
@@ -5469,14 +5639,12 @@ class Component extends DCLogic {
         if (seq !== this._searchSeq) return;
         failedSources = failed || [];
         if (partial && partial.length) {
-          partial.forEach(t => normalizeTrack(t));
-          this.patch({ searchResults: partial, isSearching: (pendingSources || []).length > 0 });
+          this.patch({ searchResults: matchLibraryTracks(this.state, partial), isSearching: (pendingSources || []).length > 0 });
         }
       },
     }).then(tracks => {
       if (seq !== this._searchSeq) return;   // 已有更新的搜索发出，丢弃这次的结果
-      // 给每个 track 分配内部 id
-      tracks.forEach(t => normalizeTrack(t));
+      tracks = matchLibraryTracks(this.state, tracks);
       const failedLabels = failedSources.map(s => sourceLabel(s)).join(tr('listSep'));
       if (!tracks.length) {
         // 联网没搜到：可能真没有，也可能是网络半通不通 / 接口挂了（各音源出错都被吞成空结果）。
@@ -5519,143 +5687,181 @@ class Component extends DCLogic {
   }
 
   toggleLike(id) {
-    const target = this.state.queue.find(t => t.id === id) || this.state.searchResults.find(t => t.id === id) || this.state.recommendations.find(t => t.id === id);
-    if (target && target.source === 'local') return;
+    const target = this.findTrack(id);
+    if (!target || target.source === 'local') return;
     const isLiked = !!this.state.liked[id];
-    if (!isLiked) this.ensureQueued(id);
     const liked = { ...this.state.liked };
     if (isLiked) delete liked[id]; else liked[id] = true;
     // 取消喜欢的先从 likedOrder 里摘掉；新喜欢的插到最前面（先去重防止已经在列表里又插一次）
     const likedOrder = this.state.likedOrder.filter(lid => lid !== id);
     if (!isLiked) likedOrder.unshift(id);
-    this.patch({ liked, likedOrder });
-    this.persist();
+    if (!this.commitLibrary({ queue: this.queueWith([target]), liked, likedOrder })) return;
     setTimeout(() => this._recommendationEngine?.emit(), 0);
     this.showToast(isLiked ? tr('unliked') : tr('likedToast'));
   }
 
-  openImportModal() { this.patch({ importModalOpen: true, importUrl: '', importPlaylistName: '' }); }
-  closeImportModal() { this.patch({ importModalOpen: false }); }
+  openImportModal() {
+    this.patch({ importModalOpen: true, importUrl: '', importPlaylistName: '', importReplace: false });
+  }
+  closeImportModal() {
+    this._importController?.abort();
+    this._importController = null;
+    this.patch({ importModalOpen: false, importBusy: false, importProgress: null, importReplace: false });
+  }
   setImportUrl(e) { this.patch({ importUrl: e.target.value }); }
-  setImportPlaylistName(e) { this.patch({ importPlaylistName: e.target.value }); }
-  importKeyDown(e) { if (e.key === 'Enter') this.confirmImport(); }
+  setImportPlaylistName(e) { this.patch({ importPlaylistName: e.target.value, importReplace: false }); }
+  importKeyDown(e) { if (e.key === 'Enter' && !e.isComposing) this.confirmImport(); }
 
-  // 覆盖语义：
-  //  - name 命中已有的非内置歌单 -> 原地替换它的 trackIds（保留 id/glyph/tileBg，不会建出重名的第二个）
-  //  - name 没命中已有歌单 -> 新建
-  //  - name 留空，或者刚好等于内置「喜欢的音乐」的名字（存着的那个，或者中文、英文界面上显示的那两个）
-  //    -> 整个替换 s.liked（不是合并，旧的喜欢里没在这次导入里的歌会被摘掉）
-  applyImportedTracks(tracks, name) {
-    const trackIds = tracks.map(t => t.id);
-    const likedNames = [this.state.playlists.find(p => p.id === 'liked').name, ...STRINGS.likedName];
-    if (name && !likedNames.includes(name)) {
-      const existing = this.state.playlists.find(p => !p.builtin && p.name === name);
-      if (existing) {
-        this.patch(s => ({
-          queue: [...s.queue, ...tracks],
-          playlists: s.playlists.map(p => p.id === existing.id ? { ...p, trackIds } : p),
-        }));
-        this.showToast(tr('importedReplaced', tracks.length, name));
-      } else {
-        const plId = 'pl_' + Date.now();
-        this.patch(s => ({
-          queue: [...s.queue, ...tracks],
-          playlists: [...s.playlists, { id: plId, name, builtin: false, trackIds, glyph: 'queue_music', iconFill: 0, tileBg: pickTileColor() }],
-        }));
-        this.showToast(tr('imported', tracks.length, name));
-      }
-    } else {
-      this.patch(s => ({
-        queue: [...s.queue, ...tracks],
-        liked: Object.fromEntries(trackIds.map(id => [id, true])),
-        likedOrder: trackIds,
-      }));
-      this.showToast(tr('importedLiked', tracks.length));
+  importTarget(name) {
+    const liked = this.state.playlists.find(p => p.id === 'liked');
+    if (!name || name === liked?.name || STRINGS.likedName.includes(name)) return liked;
+    return this.state.playlists.find(p => !p.builtin && p.name === name);
+  }
+
+  // 只修改目标歌单的引用。合并维持原顺序，覆盖须单独确认，保留一份会话内的撤销记录。
+  applyImportedTracks(tracks, name, replace = false) {
+    const s = this.state;
+    const target = this.importTarget(name);
+    const pid = target?.id || 'pl_' + Date.now();
+    const label = target ? playlistLabel(target) : name;
+    const before = pid === 'liked' ? likedIdsOrdered(s) : (target?.trackIds || []);
+    // 覆盖确认前、存储失败时都不能改动曲库里的原对象。
+    const incoming = matchLibraryTracks(s, tracks, { enrich: false });
+    const ids = incoming.map(t => t.id);
+    const after = replace ? ids : [...new Set([...before, ...ids])];
+    if (!after.length) return false;
+    if (before.length === after.length && before.every((id, i) => id === after[i])) {
+      this.showToast(tr('importUnchanged'));
+      return true;
     }
-    this.persist();
+    const overwriting = replace && before.length > 0;
+    if (overwriting && !confirm(tr('confirmReplace', label, before.length, after.length))) return false;
+
+    const queue = this.queueWith(incoming);
+    const addedIds = queue.slice(s.queue.length).map(t => t.id);
+    const change = { queue, importUndo: { pid, before, after, created: !target, addedIds } };
+    if (pid === 'liked') {
+      change.liked = Object.fromEntries(after.map(id => [id, true]));
+      change.likedOrder = after;
+    } else if (target) {
+      change.playlists = s.playlists.map(p => p.id === pid ? { ...p, trackIds: after } : p);
+    } else {
+      change.playlists = [...s.playlists, { id: pid, name, builtin: false, trackIds: after, glyph: 'queue_music', iconFill: 0, tileBg: pickTileColor() }];
+    }
+    if (!this.commitLibrary(change)) return false;
+    this.showToast(overwriting ? tr('importedReplaced', after.length, label) : tr('imported', after.length - before.length, label));
+    this._recommendationEngine?.emit();
+    return true;
+  }
+
+  // 目标列表之后又被手动编辑或删除时，让撤销失效，不覆盖用户后续操作。
+  undoableImport() {
+    const s = this.state, undo = s.importUndo;
+    if (!undo) return null;
+    const target = s.playlists.find(p => p.id === undo.pid);
+    const current = undo.pid === 'liked' ? s.likedOrder : target?.trackIds;
+    return current === undo.after ? target : null;
+  }
+
+  undoImport() {
+    if (!this.undoableImport()) return;
+    const { pid, before, created, addedIds } = this.state.importUndo;
+    const change = { importUndo: null };
+    if (pid === 'liked') {
+      change.liked = Object.fromEntries(before.map(id => [id, true]));
+      change.likedOrder = before;
+    } else {
+      change.playlists = created ? this.state.playlists.filter(p => p.id !== pid)
+        : this.state.playlists.map(p => p.id === pid ? { ...p, trackIds: before } : p);
+    }
+    // 撤销大歌单也要释放这次导入占用的空间。保留后来加入队列、收藏、其他歌单或缓存的歌曲。
+    if (addedIds.length) {
+      const removable = new Set(addedIds);
+      const restored = { ...this.state, ...change };
+      removable.delete(restored.currentId);
+      for (const id of restored.playOrder) removable.delete(id);
+      for (const id of likedIdsOrdered(restored)) removable.delete(id);
+      for (const p of restored.playlists) for (const id of p.trackIds || []) removable.delete(id);
+      change.queue = restored.queue.filter(t => !removable.has(t.id) || this.isTrackCached(t));
+    }
+    if (!this.commitLibrary(change)) return;
+    this.showToast(tr('importUndone'));
+    this._recommendationEngine?.emit();
   }
 
   async confirmImport() {
     const raw = this.state.importUrl.trim();
-    if (!raw) return;
-    const typedName = this.state.importPlaylistName.trim();
-    this.patch({ importModalOpen: false });
-
-    // 先认本站自己的导出字符串格式，再走链接识别，避免误判
-    if (isPlaylistExportString(raw)) {
-      let payload;
-      try {
-        payload = await decodePlaylistExport(raw);
-      } catch (e) {
-        console.error('parse export string error:', e);
-        this.showToast(tr('exportParseFailed'));
-        return;
-      }
-      if (!payload.tracks.length) {
-        this.showToast(tr('exportNoSongs'));
-        return;
-      }
-      const tracks = payload.tracks.map(t => normalizeTrack({ ...t }));
-      // 名称框留空就是留空，跟网易云导入路径保持一致地整体覆盖「喜欢的音乐」，
-      // 不再 fallback 到导出内容自带的歌单名（否则留空导入自己导出的「喜欢的音乐」
-      // 会因为 payload.name === '喜欢的音乐' 而变成新建一个重名歌单）
-      this.applyImportedTracks(tracks, typedName);
-      return;
-    }
-
-    let source = null;
-    if (/music\.163\.com/.test(raw)) source = 'netease';
-    else if (/163cn\.tv/.test(raw)) source = 'netease-short';
-    else if (/y\.qq\.com/.test(raw)) source = 'qq';
-    if (!source) {
-      this.showToast(tr('linkUnsupported'));
-      return;
-    }
-    if (source === 'qq') {
-      this.showToast(tr('qqImportSoon'));
-      return;
-    }
-    const API = window.ListeningAPI;
-    if (!API) { this.showToast(tr('apiNotLoaded')); return; }
-
-    let longUrl = raw;
-    if (source === 'netease-short') {
-      // App「分享」生成的短链形如 "分享歌单: xxx https://163cn.tv/baMSiItq (@网易云音乐)"，
-      // 短链本身不带歌单 id，需要先跟进跳转拿到真实的 music.163.com 长链接
-      const shortMatch = raw.match(/https?:\/\/163cn\.tv\/[a-zA-Z0-9]+/);
-      if (!shortMatch) {
-        this.showToast(tr('shareLinkUnrecognized'));
-        return;
-      }
-      this.showToast(tr('resolvingShortLink'));
-      longUrl = await API.resolveNeteaseShortLink(shortMatch[0]);
-      if (!longUrl) {
-        this.showToast(tr('shortLinkFailed'));
-        return;
-      }
-    }
-
-    // 分享文本形如 "分享歌单: xxx https://music.163.com/m/playlist?id=36420739&creatorId=42270006"，
-    // 要求前面是 ? 或 & 才算参数边界，避免把 creatorId= 的数字误当成歌单 id
-    const idMatch = longUrl.match(/[?&]id=(\d+)/);
-    const playlistId = idMatch ? idMatch[1] : null;
-    if (!playlistId) {
-      this.showToast(tr('playlistIdUnrecognized'));
-      return;
-    }
-
-    this.showToast(tr('importing'));
+    if (!raw || this.state.importBusy) return;
+    const name = this.state.importPlaylistName.trim();
+    const replace = this.state.importReplace;
+    const controller = this._importController = new AbortController();
+    const { signal } = controller;
+    const fail = message => { if (!signal.aborted) this.showToast(message); };
+    this.patch({ importBusy: true, importProgress: null });
     try {
-      const tracks = await API.fetchNeteasePlaylist(playlistId);
-      if (!tracks.length) {
-        this.showToast(tr('importNoSongs'));
-        return;
+      let tracks;
+      if (isPlaylistExportString(raw)) {
+        try {
+          const payload = await decodePlaylistExport(raw);
+          // 旧格式使用对象，只接受导出字段，不能沿用其他设备的内部编号或临时播放地址。
+          tracks = payload.tracks.map(t => {
+            const id = sourceSongId(t);
+            if (!EXPORT_SOURCE_LIST.includes(t.source) || (typeof id !== 'string' && !Number.isSafeInteger(id))
+                || !String(id).trim() || /^(undefined|null)$/.test(id)
+                || [t.title, t.artist, t.album, t.cover].some(v => v != null && typeof v !== 'string')) {
+              throw new Error('invalid track');
+            }
+            const track = exportTupleToTrack(trackToExportTuple(t));
+            track.songid = String(id).trim();
+            return track;
+          });
+        } catch {
+          fail(tr('exportParseFailed'));
+          return;
+        }
+        if (!tracks.length) { fail(tr('exportNoSongs')); return; }
+      } else {
+        const API = window.ListeningAPI;
+        if (!API) { fail(tr('apiNotLoaded')); return; }
+        const qq = API.parseQQPlaylistLink(raw);
+        if (qq) {
+          const id = qq.id || await API.resolveQQPlaylistLink(raw, { signal });
+          if (!id) { fail(tr('shortLinkFailed')); return; }
+          if (signal.aborted) return;
+          tracks = await API.fetchQQPlaylist(id, {
+            signal,
+            onProgress: progress => { if (!signal.aborted) this.patch({ importProgress: progress }); },
+          });
+        } else {
+          const short = raw.match(/https?:\/\/163cn\.tv\/[a-zA-Z0-9]+/i);
+          let link = raw;
+          if (short) {
+            link = await API.resolveNeteaseShortLink(short[0], { signal });
+            if (!link) { fail(tr('shortLinkFailed')); return; }
+          }
+          if (signal.aborted) return;
+          if (!/music\.163\.com\//i.test(link)) {
+            fail(tr('linkUnsupported'));
+            return;
+          }
+          // 只从歌单链接本身取编号，避免把分享文字中的歌曲或用户编号当成歌单。
+          const playlist = link.match(/(?:^|[^\w.-])(?:[\w-]+\.)?music\.163\.com\/(?:#\/)?(?:m\/)?playlist\b[^\s<>"']*/i)?.[0];
+          const id = playlist?.match(/[?&]id=(\d+)/)?.[1] || playlist?.match(/\/playlist\/(\d+)/i)?.[1];
+          if (!id) { fail(tr('playlistIdUnrecognized')); return; }
+          tracks = await API.fetchNeteasePlaylist(id, { signal });
+        }
+        if (!tracks.length) { fail(tr('importNoSongs')); return; }
       }
-      tracks.forEach(t => normalizeTrack(t));
-      this.applyImportedTracks(tracks, typedName);
-    } catch (e) {
-      console.error('import playlist error:', e);
-      this.showToast(tr('importFailed'));
+      if (!signal.aborted && this.applyImportedTracks(tracks, name, replace)) this.closeImportModal();
+    } catch (error) {
+      if (error?.message === 'QQ_PLAYLIST_INCOMPLETE') fail(tr('importIncomplete'));
+      else if (error?.message === 'QQ_PLAYLIST_UNAVAILABLE') fail(tr('qqUnavailable'));
+      else fail(tr('importFailed'));
+    } finally {
+      if (this._importController === controller) {
+        this._importController = null;
+        this.patch({ importBusy: false, importProgress: null });
+      }
     }
   }
 
@@ -5703,8 +5909,8 @@ class Component extends DCLogic {
   }
 
   openAddModal(id) {
-    const target = this.state.queue.find(t => t.id === id) || this.state.searchResults.find(t => t.id === id) || this.state.recommendations.find(t => t.id === id);
-    if (target && target.source === 'local') return;
+    const target = this.findTrack(id);
+    if (!target || target.source === 'local') return;
     this.patch({ addModalId: id });
   }
   closeAddModal() { this.patch({ addModalId: null }); }
@@ -5716,32 +5922,28 @@ class Component extends DCLogic {
     const name = this.state.createName.trim();
     if (!name) return;
     const id = 'pl_' + Date.now();
-    this.patch(s => ({
-      playlists: [...s.playlists, { id, name, builtin: false, trackIds: [], glyph: 'queue_music', iconFill: 0, tileBg: pickTileColor() }],
+    if (!this.commitLibrary({
+      playlists: [...this.state.playlists, { id, name, builtin: false, trackIds: [], glyph: 'queue_music', iconFill: 0, tileBg: pickTileColor() }],
       createModalOpen: false, createName: '', page: 'library', viewingPlaylistId: id,
-    }));
-    this.persist();
+    })) return;
     this.showToast(tr('playlistCreated', name));
   }
   confirmAdd(playlistId, playlistName) {
-    const trackId = this.state.addModalId;
-    this.ensureQueued(trackId);
-    this.patch({ addModalId: null });
+    const s = this.state;
+    const trackId = s.addModalId;
+    const track = this.findTrack(trackId);
+    if (!track || track.source === 'local' || !s.playlists.some(p => p.id === playlistId)) return;
+    const change = { queue: this.queueWith([track]), addModalId: null };
     if (playlistId === 'liked') {
-      this.patch(s => ({
-        liked: { ...s.liked, [trackId]: true },
-        likedOrder: [trackId, ...s.likedOrder.filter(id => id !== trackId)],
-      }));
+      change.liked = { ...s.liked, [trackId]: true };
+      change.likedOrder = [trackId, ...s.likedOrder.filter(id => id !== trackId)];
     } else {
-      this.patch(s => ({
-        playlists: s.playlists.map(p => {
-          if (p.id !== playlistId) return p;
-          const trackIds = (p.trackIds || []).includes(trackId) ? p.trackIds : [...(p.trackIds || []), trackId];
-          return { ...p, trackIds };
-        }),
-      }));
+      change.playlists = s.playlists.map(p => {
+        if (p.id !== playlistId || p.trackIds?.includes(trackId)) return p;
+        return { ...p, trackIds: [...(p.trackIds || []), trackId] };
+      });
     }
-    this.persist();
+    if (!this.commitLibrary(change)) return;
     this.showToast(tr('addedTo', playlistName));
   }
 
@@ -5757,6 +5959,7 @@ class Component extends DCLogic {
     if (!first) { this.showToast(s.online ? tr('playAllNoneCachedOnly') : tr('playAllNoneOffline')); return; }
     this.patch({ playOrder: ctx.tracks.map(t => t.id) });
     this.startTrack(first);
+    this.resetShuffle();
     this.showToast(this.isOfflineMode() && s.viewingPlaylistId !== LOCAL_VIEW_ID ? tr('playingCachedOf', ctx.name) : tr('playingPlaylist', ctx.name));
   }
 
@@ -5810,7 +6013,7 @@ class Component extends DCLogic {
 
   // 歌词页按需拉取：只在当前曲目还没有一份"对得上号"的歌词时才出手，命中已挂在 track 上的 lrc
   // 就直接同步解析、不联网；否则去后台补一次详情。同一首歌重复调用（比如来回切换歌词/封面）不会
-  // 重复发请求，靠 _lyricsFetchId 去重
+  // 重复发请求，靠 trackDetails 复用预取和播放中已发出的请求
   ensureLyricsForCurrent() {
     const s = this.state;
     const track = s.queue.find(t => t.id === s.currentId);
@@ -5820,19 +6023,15 @@ class Component extends DCLogic {
     // 反复在"暂无歌词"和"加载中"之间闪烁
     if (s.lyricsTrackId === track.id || s.lyricsLoading) return;
     if (track.lrc) { this.parseAndSetLyrics(track.lrc, track.id); return; }
-    if (this._lyricsFetchId === track.id) return;
-    const API = window.ListeningAPI;
-    if (!API) return;
-    this._lyricsFetchId = track.id;
+    if (!window.ListeningAPI) return;
+    const job = this.trackDetails(track);
+    this._lyricsJob = job;
     this.patch({ lyricsLoading: true });
-    API.ensureTrackDetails(track).then(() => {
-      if (this.state.currentId !== track.id) return;
+    job.done.then(() => {
+      if (this._lyricsJob !== job || this.state.currentId !== track.id) return;
+      this._lyricsJob = null;
       if (track.lrc) this.parseAndSetLyrics(track.lrc, track.id);
       else this.markLyricsUnavailable(track.id);
-    }).catch(() => {
-      if (this.state.currentId === track.id) this.markLyricsUnavailable(track.id);
-    }).finally(() => {
-      if (this._lyricsFetchId === track.id) this._lyricsFetchId = null;
     });
   }
 
@@ -5847,7 +6046,11 @@ class Component extends DCLogic {
   // 手机端：底部迷你播放条，点开是全屏播放页
   toggleMobileNowPlaying() { this.patch(s => ({ mobileNowPlayingExpanded: !s.mobileNowPlayingExpanded, openMenu: null })); }
   closeMobileNowPlaying() { this.patch({ mobileNowPlayingExpanded: false, openMenu: null }); }
-  cycleMode() { this.patch(s => ({ playMode: (s.playMode + 1) % 3 })); this.persist(); }
+  cycleMode() {
+    this.resetShuffle();
+    this.patch(s => ({ playMode: (s.playMode + 1) % 3 }));
+    this.persist();
+  }
 
   initRecommendations() {
     const API = window.ListeningAPI;
@@ -5860,17 +6063,13 @@ class Component extends DCLogic {
       context: () => {
         const s = this.state;
         const playlistIds = new Set(s.playlists.flatMap(p => p.trackIds || []));
-        return {queue:s.queue,liked:likedIdsOrdered(s).map(id=>s.queue.find(t=>t.id===id)).filter(Boolean),
+        const index = this.tracksById(s);
+        return {queue:s.queue,liked:likedIdsOrdered(s).map(id=>index.get(id)).filter(Boolean),
           playlisted:s.queue.filter(t=>playlistIds.has(t.id)),offline:this.isOfflineMode(s),isCached:t=>this.isTrackCached(t)};
       },
       onChange: snapshot => {
         if (this._recommendationsDisposed) return;
-        const existing = new Map([...this.state.recommendations,...this.state.queue].map(t=>[API.trackIdentity(t),t]));
-        const tracks = snapshot.tracks.map(raw => {
-          const old = existing.get(API.trackIdentity(raw));
-          if (old) { if (!old.cover && raw.cover) old.cover = raw.cover; return old; }
-          return normalizeTrack({...raw,id:undefined});
-        });
+        const tracks = matchLibraryTracks(this.state, snapshot.tracks.map(raw => ({ ...raw, id: undefined })));
         this.patch({recommendations:tracks,recommendationKind:snapshot.kind,recommendationLoading:snapshot.loading,recommendationRefreshing:snapshot.refreshing,aiBusy:snapshot.aiBusy,
           ...(snapshot.aiBusy || snapshot.error ? {aiError:snapshot.error} : {})});
       },
@@ -5894,9 +6093,9 @@ class Component extends DCLogic {
     const s = this.state, tracks = s.recommendations;
     const first = tracks.find(t => this.isPlayable(t));
     if (!first) return;
-    const present = new Set(s.queue.map(t=>t.id));
-    this.patch({queue:[...s.queue,...tracks.filter(t=>!present.has(t.id))],playOrder:tracks.map(t=>t.id)});
+    this.patch({queue:this.queueWith(tracks),playOrder:tracks.map(t=>t.id)});
     this.startTrack(first);
+    this.resetShuffle();
   }
 
   setAIDraft(key, value) {
@@ -6025,8 +6224,9 @@ class Component extends DCLogic {
 
   // 只负责“开始播放这首曲目”，不改动 playOrder——stepTrack/handleTrackEnd 在 playOrder 里原地
   // 导航时用这个，避免每次自动切歌都把当前曲目重新挪到队首、把播放顺序搅乱
-  startTrack(track, resumeAt) {
+  startTrack(track, resumeAt, direction = 0) {
     if (!track) return;
+    this.rememberShuffle(track.id, direction);
     if (this.state.currentId != null && (this.state.currentId !== track.id || resumeAt === undefined)) {
       this.saveCurrentLocalProgress();
     }
@@ -6048,7 +6248,7 @@ class Component extends DCLogic {
     this._prefetchedForId = null;
     this._shufflePrefetchedNextId = null;
     this._playRetriedForId = null;
-    this._lyricsFetchId = null;
+    this._lyricsJob = null;
     this.armLoadWatchdog(track.id);
     this.patch({ currentId: track.id, currentTime: startAt, playing: true, lyrics: [], lyricsTrackId: null, lyricsLoading: false, loadingTrackId: track.id, exportReady: false });
     this.persist();
@@ -6059,6 +6259,7 @@ class Component extends DCLogic {
       this.loadAndPlay(track, startAt);
     } else {
       setTimeout(() => {
+        if (this.state.currentId !== track.id || this.state.loadingTrackId !== track.id || !this.state.playing) return;
         this.initAudio();
         this.loadAndPlay(track, startAt);
       }, 0);
@@ -6099,7 +6300,6 @@ class Component extends DCLogic {
     const s = this.state;
     const cur = this._audio;
     const mode = s.playMode;
-    const order = s.playOrder;
 
     if (mode === 2) {
       // 单曲循环
@@ -6109,22 +6309,37 @@ class Component extends DCLogic {
 
     let nextTrack = null;
     if (mode === 1) {
-      // 随机模式：优先用预取阶段提前定好的那首（保证跟预取的是同一首），
-      // 提前定的那首已经不在播放队列里了，或者根本没提前定过，就现场重新随机
-      // 离线挑歌模式下两种来源都只认能放的（已缓存的）
-      const pre = this._shufflePrefetchedNextId;
-      let nextId = (pre != null && order.includes(pre) && this.isPlayableId(pre)) ? pre : null;
-      if (nextId == null) nextId = this.pickShuffleNextId();
-      if (nextId != null) nextTrack = s.queue.find(t => t.id === nextId);
+      nextTrack = this.tracksById(s).get(this.pickShuffleNextId());
     } else {
       // 列表循环
       nextTrack = this.nextListLoopTrack();
     }
     if (nextTrack) {
       this._diagAutoAdvance = true; // 让 startTrack 的诊断记录分清自动切歌和手动点歌
-      this.startTrack(nextTrack);
+      this.startTrack(nextTrack, undefined, 1);
     }
     return !!nextTrack; // 有没有真的切到下一首：handlePlaybackFailure 靠它决定跳不跳得过去
+  }
+
+  // 预取、播放和歌词页共用一次请求。音源先就绪就先播，后到的歌词不会启动第二次播放。
+  trackDetails(track, refreshQQ = false) {
+    if (!this._detailJobs) this._detailJobs = new WeakMap();
+    const pending = this._detailJobs.get(track);
+    if (pending) return pending;
+    const API = window.ListeningAPI;
+    const load = refreshQQ ? API.fetchQQDetails : API.ensureTrackDetails;
+    let ready;
+    const audioReady = new Promise(resolve => { ready = resolve; });
+    const job = { audioReady };
+    job.done = load(track, { onAudioReady: () => ready() })
+      .then(() => this.syncCacheMeta(track))
+      .catch(e => console.warn('load details error:', e))
+      .finally(() => {
+        ready(); // 也兼容一次返回全部详情的音源和找不到链接的情况
+        if (this._detailJobs.get(track) === job) this._detailJobs.delete(track);
+      });
+    this._detailJobs.set(track, job);
+    return job;
   }
 
   // 提前给"接下来要放的下一首"解析播放链接 + 后台下载音频缓存，这样真正切到
@@ -6144,12 +6359,11 @@ class Component extends DCLogic {
       // 已经失效，切过去得先失败一次、再走 handlePlaybackFailure 重新要链接，白白拉长切歌空档（后台
       // 最怕的就是这段空档）。所以没缓存过的 QQ 曲目在预取时一律重新要一次链接；fetchQQDetails
       // 拿不到新链接时会保留原值，不会比不刷新更糟
-      const refreshQQ = track.source === 'qq' && !!API.fetchQQDetails && !(await getCachedAudio(audioCacheKey(track)));
-      if (refreshQQ) await API.fetchQQDetails(track);
-      else if (!track.audioUrl) await API.ensureTrackDetails(track);
-      if (!track.audioUrl) { note('没拿到播放链接'); return; }
       const cacheKey = audioCacheKey(track);
       if (await getCachedAudio(cacheKey)) { note('已缓存'); return; } // 已缓存，跳过
+      const refreshQQ = track.source === 'qq' && !!API.fetchQQDetails;
+      if (refreshQQ || !track.audioUrl) await this.trackDetails(track, refreshQQ).audioReady;
+      if (!track.audioUrl) { note('没拿到播放链接'); return; }
       note(refreshQQ ? '已换新链接，开始下载' : '开始下载');
       // HLS 曲目：audioUrl 是分片 manifest，不能当整段文件存；改解析同一首歌的 progressive mp3 来缓存。
       // 非 HLS：audioUrl 本身就是整段文件，直接缓存。
@@ -6176,21 +6390,16 @@ class Component extends DCLogic {
   // 大概率是网络问题卡住了 ensureTrackDetails 或音频流请求——各音源 fetchXDetails 会把自己的
   // 错误都吞掉，外层 promise 实际上很少真的 reject，只能靠这道超时来发现
   handleLoadTimeout(trackId) {
-    if (this.state.currentId !== trackId) return; // 早就换到别的曲目了，这个计时器已经过期
+    if (this.state.currentId !== trackId || this._loadWatchdogTrackId !== trackId || !this.state.playing) return;
     const late = Date.now() - this._loadWatchdogArmedAt - LOAD_WATCHDOG_MS;
     this._consecutiveLoadFailures = (this._consecutiveLoadFailures || 0) + 1;
-    if (this._consecutiveLoadFailures <= MAX_CONSECUTIVE_LOAD_FAILURES) {
+    if (this.state.playMode !== 2 && this._consecutiveLoadFailures <= MAX_CONSECUTIVE_LOAD_FAILURES && this.handleTrackEnd()) {
       diagLog('看门狗', { 迟到ms: late, 处理: '跳过' });
-      // 重新武装一次：handleTrackEnd() 的单曲循环分支不会调 startTrack()，不会自动重新武装计时器，
-      // 这里统一先兜底武装（列表循环/随机分支里 startTrack() 紧接着就会用新 trackId 覆盖它，不冲突）
-      this.armLoadWatchdog(trackId);
-      this.handleTrackEnd();
-    } else {
-      diagLog('看门狗', { 迟到ms: late, 处理: '停止' });
-      // 连续卡死超过阈值，大概率整个网络都不通，不再往后跳，停在这首上，
-      // 避免离线状态下把整条队列每首等 12 秒就跳一次这种失控的快速跳歌
-      this.patch({ playing: false, loadingTrackId: null });
+      return;
     }
+    diagLog('看门狗', { 迟到ms: late, 处理: '停止' });
+    this.unloadAudio();
+    this.showToast(tr('playFailed'));
   }
 
   // 播放失败的统一入口（_onError / HLS fatal error / play() 被拒绝 / ensureTrackDetails 失败都会走这里）：
@@ -6218,7 +6427,7 @@ class Component extends DCLogic {
     if (track && track.source === 'local') {
       diagLog('播放失败', { 原因: why, 处理: '本地停止' });
       this.showToast(tr('localPlayFailed'));
-      this.patch({ playing: false, loadingTrackId: null });
+      this.unloadAudio();
       return;
     }
     if (track && this._playRetriedForId !== track.id) {
@@ -6227,6 +6436,9 @@ class Component extends DCLogic {
       // 这次放的是本地缓存 blob 却失败了，说明缓存本身可能坏了/不完整——删掉它，
       // 让重试走联网重新解析+下载，而不是又命中同一份坏缓存把这首歌卡死
       if (this._playingFromCache) deleteCachedAudio(audioCacheKey(track));
+      this._detailJobs?.delete(track);
+      this._lyricsJob = null;
+      this.patch({ lyricsLoading: false, loadingTrackId: track.id, playing: true });
       track.audioUrl = null;
       track.detailsLoaded = false;
       track.scIsHLS = false;
@@ -6249,7 +6461,7 @@ class Component extends DCLogic {
       diagLog('播放失败', { 原因: why, 处理: '停止' });
     }
     this.showToast(tr('playFailed'));
-    this.patch({ playing: false, loadingTrackId: null });
+    this.unloadAudio();
   }
 
   loadAndPlay(track, resumeAt = 0) {
@@ -6269,20 +6481,22 @@ class Component extends DCLogic {
     this._mediaSourceToken = null;
     this._mediaBuffering = true;
     this.syncMediaSessionPosition(true);
+    // 等新歌的缓存或链接时，不能继续播放旧歌或把它的进度记在新歌名下。
+    this._loadedTrackId = null;
+    this._playingFromCache = false;
+    this.stopHLS();
+    if (this._objectUrl) { URL.revokeObjectURL(this._objectUrl); this._objectUrl = null; }
+    if (a.src && a.src !== window.location.href) {
+      a.pause();
+      a.removeAttribute('src');
+      a.load();
+    }
 
     // 本地音频：零联网；Web 走文件句柄 / IndexedDB Blob，APK 走原生 SAF 零复制同源流（/__local_audio__/<id>）
     if (track.source === 'local') {
       if (track.lrc) this.parseAndSetLyrics(track.lrc, track.id);
       else this.markLyricsUnavailable(track.id);
       this._audioErrorToken = myToken;
-      this._loadedTrackId = null;
-      this.stopHLS();
-      if (this._objectUrl) { URL.revokeObjectURL(this._objectUrl); this._objectUrl = null; }
-      if (a.src && a.src !== window.location.href) {
-        a.pause();
-        a.removeAttribute('src');
-        a.load();
-      }
       const failLocal = (toastText, extraPatch) => {
         clearTimeout(this._loadWatchdogTimer);
         this._loadWatchdogTimer = null;
@@ -6369,133 +6583,101 @@ class Component extends DCLogic {
     const API = window.ListeningAPI;
     if (!API) { this.showToast(tr('apiNotLoaded')); return; }
 
-    // 如果已有播放链接就直接播放，否则加载详情
-    const go = (onNeedDetails) => {
-      // _onError 是常驻监听器，不像这里其他回调能直接闭包捕获 myToken，靠这个字段告诉它
-      // "当前 audio 元素装的是哪次尝试的链接"
-      this._audioErrorToken = myToken;
-      this._loadedTrackId = null;
-      this.stopHLS();
-      if (this._objectUrl) { URL.revokeObjectURL(this._objectUrl); this._objectUrl = null; }
-
-      const startPlayback = () => {
-        this._loadedTrackId = track.id;
-        a.currentTime = resumeAt;
-        this.applyUserVolume(this.state.volume);
-        this.resumeAudioContext();
-        a.play().catch(e => { console.error('play error:', e); this.handlePlaybackFailure('play() rejected: ' + e, myToken); });
-      };
-
-      // 统一先查本地缓存（IndexedDB）——所有音源、包括 HLS 曲目都一样：命中就直接放本地 blob，
-      // 不联网、也不构造 hls.js。缓存 key 跟音频格式无关（音源真实 id），所以一首歌哪怕这次解析成
-      // HLS，只要之前后台缓存过它的 mp3，照样命中
-      const cacheKey = audioCacheKey(track);
-      getCachedAudio(cacheKey).then(blob => {
-        // 慢速缓存读期间可能已经切到别的歌了：这个回调若不属于最新那次加载，直接丢弃，别覆盖新链接
-        if (myToken !== this._loadToken) return;
-
-        // 整段缓存完成（或本就命中）时点亮导出按钮，前提是当前还在放这首歌（没被切走）
-        const markExportReady = () => { if (myToken === this._loadToken) this.patch({ exportReady: true }); };
-
-        if (blob) {
-          diagLog('音源', { 走: '本地缓存' });
-          this._playingFromCache = true;
-          this._mediaSourceToken = myToken;
-          this._objectUrl = URL.createObjectURL(blob);
-          a.src = this._objectUrl;
-          startPlayback();
-          touchCachedAudio(cacheKey);
-          markExportReady();
-          // 音频已从缓存秒开、零联网；歌词若还没有就后台补一次（不阻塞、不弹「正在加载」），
-          // 期间歌词区显示"加载中"而不是把上一首的歌词留在屏幕上
-          if (!track.lrc) {
-            this.patch({ lyricsLoading: true });
-            API.ensureTrackDetails(track).then(() => {
-              this.syncCacheMeta(track); // 补到的歌词写进缓存元数据，下次断网也有
-              if (myToken !== this._loadToken) return;
-              if (track.lrc) this.parseAndSetLyrics(track.lrc, track.id);
-              else this.markLyricsUnavailable(track.id);
-            }).catch(() => { if (myToken === this._loadToken) this.markLyricsUnavailable(track.id); });
-          }
-          return;
-        }
-
-        // 缓存未命中，这时才真正需要播放链接：没有就去解析详情（onNeedDetails），有就直接用
-        if (!track.audioUrl) {
-          diagLog('音源', { 走: onNeedDetails ? '现场要链接' : '没有链接' });
-          if (onNeedDetails) onNeedDetails(); else this.showToast(tr('noPlayLink'));
-          return;
-        }
-        // onNeedDetails 只在第一次 go() 时传：带着它走到这里 = 身上本来就有链接；不带 = 刚现场要到的
-        diagLog('音源', { 走: onNeedDetails ? '已有链接' : '新链接' });
-        this._playingFromCache = false;
-        this._mediaSourceToken = myToken;
-        // 未命中且是 HLS 曲目：后台顺手解析同一首歌的 progressive mp3 存起来，下次就能命中本地 blob。
-        // 纯后台工作，失败/没有 progressive 都不影响这次的 HLS 播放
-        const cacheHlsMp3 = () => {
-          const API = window.ListeningAPI;
-          if (API && API.resolveSoundCloudCacheUrl) {
-            API.resolveSoundCloudCacheUrl(track)
-              .then(url => { if (url) cacheAudioInBackground(cacheKey, url, markExportReady, track); })
-              .catch(() => {});
-          }
-        };
-
-        if (track.scIsHLS && window.Hls && window.Hls.isSupported()) {
-          // SoundCloud AAC HLS 流：manifest + 分片都在 CDN 上，交给 hls.js 直接拉取解封装
-          const hls = new window.Hls({ enableWorker: false });
-          this._hls = hls;
-          hls.loadSource(track.audioUrl);
-          hls.attachMedia(a);
-          hls.on(window.Hls.Events.MANIFEST_PARSED, startPlayback);
-          hls.on(window.Hls.Events.ERROR, (_evt, data) => {
-            if (data.fatal) {
-              console.error('hls fatal error:', data);
-              this.handlePlaybackFailure('hls fatal error: ' + data.type, myToken);
-            }
-          });
-          cacheHlsMp3();
-        } else if (track.scIsHLS) {
-          // 没有 MSE（比如 Safari）：靠浏览器原生 HLS，直接把 m3u8 交给 audio 元素。
-          // 注意 audioUrl 是分片 manifest，绝不能当整段文件缓存，缓存仍走 progressive mp3
-          a.src = track.audioUrl;
-          startPlayback();
-          cacheHlsMp3();
-        } else {
-          // 非 HLS：audioUrl 本身就是整段文件，边播边后台拉完整文件存起来，下次播放这首歌就能命中
-          a.src = track.audioUrl;
-          startPlayback();
-          cacheAudioInBackground(cacheKey, track.audioUrl, markExportReady, track);
-        }
-      });
-    };
-
-    // 歌词只要曲目对象上已经带着 lrc 原文就立刻同步展示，不依赖 audioUrl 是否已解析——
-    // 曲目可能是被 prefetchTrack 提前 ensureTrackDetails 过的（lrc 已经挂在对象上但
-    // 从没进过 state.lyrics），这种情况下面的 if (track.audioUrl) 分支会直接 go() 跳过
-    // 解析步骤，state.lyrics 就会一直是 startTrack() 清空后的 []
     if (track.lrc) this.parseAndSetLyrics(track.lrc, track.id);
 
-    // 先让 go() 查本地缓存：命中就直接放 blob、完全跳过联网（哪怕对象上还没 audioUrl）；
-    // 未命中且没有播放链接时，才通过 onNeedDetails 走一次 ensureTrackDetails 解析详情后重放
-    go(() => {
-      this.showToast(tr('loadingLink', track.title));
-      if (!track.lrc) this.patch({ lyricsLoading: true });
-      const detailsStartAt = Date.now();
-      API.ensureTrackDetails(track).then(() => {
-        // 慢速详情请求期间可能已经切到别的曲目：这次结果连同它的歌词都已经过期，
-        // 不能再拿去覆盖当前曲目的 state.lyrics，否则会出现"歌词是上一首/下一首的"错乱
+    const startPlayback = () => {
+      if (myToken !== this._loadToken) return;
+      this._loadedTrackId = track.id;
+      a.currentTime = resumeAt;
+      this.applyUserVolume(this.state.volume);
+      this.resumeAudioContext();
+      a.play().catch(e => { console.error('play error:', e); this.handlePlaybackFailure('play() rejected: ' + e, myToken); });
+    };
+
+    // 统一先查本地缓存（IndexedDB）——所有音源、包括 HLS 曲目都一样：命中就直接放本地 blob，
+    // 不联网、也不构造 hls.js。缓存 key 跟音频格式无关（音源真实 id），所以一首歌哪怕这次解析成
+    // HLS，只要之前后台缓存过它的 mp3，照样命中
+    const cacheKey = audioCacheKey(track);
+    getCachedAudio(cacheKey).then(async blob => {
+      // 慢速缓存读期间可能已经切到别的歌了：这个回调若不属于最新那次加载，直接丢弃，别覆盖新链接
+      if (myToken !== this._loadToken) return;
+
+      // 整段缓存完成（或本就命中）时点亮导出按钮，前提是当前还在放这首歌（没被切走）
+      const markExportReady = () => { if (myToken === this._loadToken) this.patch({ exportReady: true }); };
+
+      const needsLink = !blob && !track.audioUrl;
+      if (needsLink) {
+        this.showToast(tr('loadingLink', track.title));
+        const detailsStartAt = Date.now();
+        const job = this.trackDetails(track);
+        if (!track.lrc) this.ensureLyricsForCurrent();
+        await job.audioReady;
         if (myToken !== this._loadToken) return;
         diagLog('链接到手', { 耗时ms: Date.now() - detailsStartAt, 拿到: track.audioUrl ? '是' : '否' });
-        if (track.lrc) this.parseAndSetLyrics(track.lrc, track.id);
-        else this.markLyricsUnavailable(track.id);
-        go();
-      }).catch(e => {
-        console.error('load details error:', e);
-        if (myToken === this._loadToken) this.markLyricsUnavailable(track.id);
-        this.handlePlaybackFailure('ensureTrackDetails failed: ' + e, myToken);
-      });
-    });
+      } else if (!track.lrc && (blob || this._detailJobs?.has(track))) {
+        // 预取的音源或缓存已可用，歌词仍可能在路上。
+        this.ensureLyricsForCurrent();
+      }
+      if (track.lrc && this.state.lyricsTrackId !== track.id) this.parseAndSetLyrics(track.lrc, track.id);
+      this._audioErrorToken = myToken;
+
+      if (blob) {
+        diagLog('音源', { 走: '本地缓存' });
+        this._playingFromCache = true;
+        this._mediaSourceToken = myToken;
+        this._objectUrl = URL.createObjectURL(blob);
+        a.src = this._objectUrl;
+        startPlayback();
+        touchCachedAudio(cacheKey);
+        markExportReady();
+        return;
+      }
+
+      if (!track.audioUrl) {
+        this.handlePlaybackFailure('no playback URL', myToken);
+        return;
+      }
+      diagLog('音源', { 走: needsLink ? '新链接' : '已有链接' });
+      this._playingFromCache = false;
+      this._mediaSourceToken = myToken;
+      // 未命中且是 HLS 曲目：后台顺手解析同一首歌的 progressive mp3 存起来，下次就能命中本地 blob。
+      // 纯后台工作，失败/没有 progressive 都不影响这次的 HLS 播放
+      const cacheHlsMp3 = () => {
+        const API = window.ListeningAPI;
+        if (API && API.resolveSoundCloudCacheUrl) {
+          API.resolveSoundCloudCacheUrl(track)
+            .then(url => { if (url) cacheAudioInBackground(cacheKey, url, markExportReady, track); })
+            .catch(() => {});
+        }
+      };
+
+      if (track.scIsHLS && window.Hls && window.Hls.isSupported()) {
+        // SoundCloud AAC HLS 流：manifest + 分片都在 CDN 上，交给 hls.js 直接拉取解封装
+        const hls = new window.Hls({ enableWorker: false });
+        this._hls = hls;
+        hls.loadSource(track.audioUrl);
+        hls.attachMedia(a);
+        hls.on(window.Hls.Events.MANIFEST_PARSED, startPlayback);
+        hls.on(window.Hls.Events.ERROR, (_evt, data) => {
+          if (data.fatal) {
+            console.error('hls fatal error:', data);
+            this.handlePlaybackFailure('hls fatal error: ' + data.type, myToken);
+          }
+        });
+        cacheHlsMp3();
+      } else if (track.scIsHLS) {
+        // 没有 MSE（比如 Safari）：靠浏览器原生 HLS，直接把 m3u8 交给 audio 元素。
+        // 注意 audioUrl 是分片 manifest，绝不能当整段文件缓存，缓存仍走 progressive mp3
+        a.src = track.audioUrl;
+        startPlayback();
+        cacheHlsMp3();
+      } else {
+        // 非 HLS：audioUrl 本身就是整段文件，边播边后台拉完整文件存起来，下次播放这首歌就能命中
+        a.src = track.audioUrl;
+        startPlayback();
+        cacheAudioInBackground(cacheKey, track.audioUrl, markExportReady, track);
+      }
+    }).catch(e => this.handlePlaybackFailure('load audio: ' + e, myToken));
   }
 
   parseAndSetLyrics(lrcText, trackId) {
@@ -6524,22 +6706,22 @@ class Component extends DCLogic {
     this.patch({ lyrics: [], lyricsTrackId: trackId, lyricsLoading: false });
   }
 
+  pausePlayback() {
+    if (this.state.loadingTrackId != null || !this._audio?.src || this._audio.src === window.location.href) {
+      // 首次产生播放进度前暂停，连同待返回的链接、play() 和看门狗一起作废。
+      this.unloadAudio();
+    } else {
+      this._audio.pause();
+    }
+  }
+
   togglePlay() {
     const a = this._audio;
-    if (!a) return;
     const s = this.state;
-    if (s.playing || (s.loadingTrackId != null && (!a.src || a.src === window.location.href))) {
-      if (!a.src || a.src === window.location.href) {
-        // 音源尚未装入（例如异步读取本地文件或原生流期间点暂停）：作废在途加载，避免读完后自行开始播放
-        this.unloadAudio();
-        this.patch({ loadingTrackId: null, playing: false });
-      } else {
-        a.pause();
-        // 用户主动暂停：不管这首歌是不是还在加载中，都别再显示"加载中"的图标了——
-        // 暂停态应该看起来就是暂停，不能停留在转圈上
-        if (s.loadingTrackId != null) this.patch({ loadingTrackId: null, playing: false });
-      }
+    if (s.playing || s.loadingTrackId != null) {
+      this.pausePlayback();
     } else {
+      if (!a) return;
       this.resumeAudioContext();
       // 如果是首次播放且还没有音频源，加载当前 track
       if (!a.src || a.src === window.location.href) {
@@ -6610,16 +6792,15 @@ class Component extends DCLogic {
   // 不打乱队列顺序；不在队列里才插到最前面——跟 startTrack 的区别是这个会按需要改 playOrder
   playTrackAt(id) {
     const s = this.state;
-    const track = s.searchResults.find(t => t.id === id) || s.recommendations.find(t => t.id === id) || s.queue.find(t => t.id === id);
+    const track = this.findTrack(id);
     if (!track) return;
     // 离线挑歌模式下点没缓存的歌：提示一下就行，别去加载（断网时加载必然失败，还会触发重试和跳歌）
     if (!this.isPlayable(track)) {
       this.showToast(s.online ? tr('trackNotCachedCachedOnly') : tr('trackNotCachedOffline'));
       return;
     }
-    this.ensureQueued(id);
     if (!s.playOrder.includes(id)) {
-      this.patch({ playOrder: [id, ...s.playOrder] });
+      this.patch({ queue: this.queueWith([track]), playOrder: [id, ...s.playOrder] });
     }
     this.startTrack(track);
   }
@@ -6630,34 +6811,44 @@ class Component extends DCLogic {
     const idx = order.indexOf(s.currentId);
     if (idx < 0 || order.length === 0) return;
     // 手动切歌允许在队首/队尾绕圈，跟自动播放到头时的列表循环行为保持一致；离线挑歌模式下跳过没缓存的
-    const track = this.findPlayableInOrder(idx, dir, { includeSelf: true });
-    if (track) this.startTrack(track);
+    const track = s.playMode === 1 ? this.tracksById(s).get(this.pickShuffleNextId(dir))
+      : this.findPlayableInOrder(idx, dir, { includeSelf: true });
+    if (track) this.startTrack(track, undefined, dir);
     else this.showToast(tr('queueNoneCached'));
   }
 
   // 播放页队列里的 ×：只把这首移出播放队列（playOrder），曲库、歌单、「喜欢的音乐」都不动。
   // 以前这里把它从曲库、所有歌单和喜欢里一起删掉了（#29）
-  // 移出的是正在放的这首：换到它后面那首（到队尾绕回队首；离线挑歌模式下找已缓存的），跟点「下一首」一样。
+  // 移出当前歌曲时，按当前模式挑下一首，离线时只选能播放的。
   // 本来在放就接着放；暂停着、或者队列里已经没有能放的，就停在那首上不出声，点播放从头放。队列删空了就什么都不放
   removeFromQueue(id) {
     const s = this.state;
     const idx = s.playOrder.indexOf(id);
     if (idx < 0) return;
     const playOrder = s.playOrder.filter(pid => pid !== id);
+    if (this._shufflePrefetchedNextId === id) this._shufflePrefetchedNextId = null;
+    if (this._shuffle) {
+      this._shuffle.past = this._shuffle.past.filter(pid => pid !== id);
+      this._shuffle.future = this._shuffle.future.filter(pid => pid !== id);
+      this._shuffle.played.delete(id);
+    }
     if (id !== s.currentId) {
       this.patch({ playOrder });
       this.persist();
       return;
     }
-    // 在移出之前的队列上找：不算自己，绕一圈也找不回被移出的这首
-    const playable = this.findPlayableInOrder(idx, 1);
+    // 顺序播放用原下标，随机播放从移除后的队列选，不能再选到刚移出的歌。
+    let playable = s.playMode === 1 ? null : this.findPlayableInOrder(idx, 1);
     this.patch({ playOrder });
+    if (s.playMode === 1) playable = this.tracksById().get(this.pickShuffleNextId());
     if (s.playing && playable) {
-      this.startTrack(playable);
+      this.startTrack(playable, undefined, 1);
       return;
     }
     if (s.playing && playOrder.length) this.showToast(tr('queueNoneCached'));
     const nextId = playable ? playable.id : (playOrder.length ? playOrder[idx % playOrder.length] : null);
+    if (nextId == null) this.resetShuffle();
+    else this.rememberShuffle(nextId, 1);
     this.unloadAudio();
     this.patch({ currentId: nextId, currentTime: 0, playing: false, loadingTrackId: null, lyrics: [], lyricsTrackId: null, lyricsLoading: false, exportReady: false });
     this.persist();
@@ -6674,6 +6865,9 @@ class Component extends DCLogic {
   unloadAudio() {
     this._loadToken = (this._loadToken || 0) + 1;
     this._loadedTrackId = null;
+    this._lyricsJob = null;
+    // 首次 timeupdate 之前也可能卸载。旧的加载标记会让下一次点击播放被当成暂停。
+    this.patch({ playing: false, loadingTrackId: null, lyricsLoading: false });
     clearTimeout(this._loadWatchdogTimer);
     this._loadWatchdogTimer = null;
     this._loadWatchdogTrackId = null;
@@ -6717,9 +6911,10 @@ class Component extends DCLogic {
 
   renderVals() {
     const s = this.state;
+    const index = this.tracksById(s);
     // 离线挑歌模式下没缓存的歌在列表里变淡，一眼看出哪些现在放不了
     const offlineMode = this.isOfflineMode(s);
-    const matchedTrack = s.queue.find(t => t.id === s.currentId) || s.queue.find(t => t.id === s.playOrder[0]) || null;
+    const matchedTrack = index.get(s.currentId) || index.get(s.playOrder[0]) || null;
     const rawTrack = matchedTrack || { title: tr('nothingPlaying'), artist: '', duration: 0, source: 'empty' };
     const track = {
       ...rawTrack, artistDisplay: fmtArtistAlbum(rawTrack),
@@ -6748,7 +6943,7 @@ class Component extends DCLogic {
     const lyricsRender = lyricsForRender.map((l, i) => ({ text: l.text, cls: i === curLyricIdx ? 'sw-ly is-cur' : 'sw-ly', key: 'ly' + i }));
 
     // 队列显示的是播放队列（playOrder），不是整个曲库——按 id 从曲库里取曲目数据
-    const queueRender = s.playOrder.map(id => s.queue.find(t => t.id === id)).filter(Boolean).map((t, i, arr) => {
+    const queueRender = s.playOrder.map(id => index.get(id)).filter(Boolean).map((t, i, arr) => {
       const isCurrent = t.id === s.currentId;
       const isFirst = i === 0, isLast = i === arr.length - 1;
       const cached = this.isTrackCached(t);
@@ -6804,6 +6999,7 @@ class Component extends DCLogic {
     };
     const tracksRender = displayTracks.map((t, i) => {
       const isCurrent = t.id === s.currentId;
+      const localRow = t.source === 'local';
       const liked = !!s.liked[t.id];
       const cached = this.isTrackCached(t);
       const playable = this.isPlayable(t, s);
@@ -6819,12 +7015,12 @@ class Component extends DCLogic {
         sourceTagClass: t.source === 'local' ? 'sw-src is-local' : 'sw-src',
         artistDisplay: fmtArtistAlbum(t),
         resumeLabel: resumeSec > 0 ? tr('resumeAt', fmtTime(resumeSec)) : '',
-        showLikeBtn: !isLocalView && t.source !== 'local',
+        showLikeBtn: !localRow,
         likeBtnClass: liked ? 'sw-icon-btn is-liked' : 'sw-icon-btn',
-        primaryActionIcon: isLocalView ? 'more_vert' : (isCachedView ? 'delete' : (isPlaylistView ? 'playlist_remove' : 'playlist_add')),
-        primaryActionLabel: tr(isLocalView ? 'more' : (isCachedView ? 'removeCached' : (isPlaylistView ? 'removeFromPlaylist' : 'addToPlaylist'))),
+        primaryActionIcon: localRow ? 'more_vert' : (isCachedView ? 'delete' : (isPlaylistView ? 'playlist_remove' : 'playlist_add')),
+        primaryActionLabel: tr(localRow ? 'more' : (isCachedView ? 'removeCached' : (isPlaylistView ? 'removeFromPlaylist' : 'addToPlaylist'))),
         onPlay: () => this.playTrackAt(t.id),
-        onAdd: isLocalView
+        onAdd: localRow
           ? (e) => { e.stopPropagation(); this.openLocalTrackModal(t.id); }
           : (isPlaylistView ? (e) => { e.stopPropagation(); this.removeFromPlaylist(t.id); } : (e) => { e.stopPropagation(); this.openAddModal(t.id); }),
         onLike: (e) => { e.stopPropagation(); this.toggleLike(t.id); },
@@ -6905,10 +7101,9 @@ class Component extends DCLogic {
 
     // 歌单数量：和歌单详情页用同一套「在 queue 里能查到」的过滤逻辑算，避免 trackIds/liked 里有 queue 已经删掉的
     // 悬空 id 时，外面数量和点进去的数量对不上
-    const playlistCount = (pl) => pl.id === 'liked'
-      ? s.queue.filter(t => s.liked[t.id]).length
-      : s.queue.filter(t => (pl.trackIds || []).includes(t.id)).length;
-    const localTracksCount = (s.localTrackIds || []).filter(id => s.queue.some(t => t.id === id)).length;
+    const countPresent = ids => ids.reduce((n, id) => n + Number(index.has(id)), 0);
+    const playlistCount = pl => countPresent(pl.id === 'liked' ? likedIdsOrdered(s) : (pl.trackIds || []));
+    const localTracksCount = countPresent(s.localTrackIds || []);
     const hasLocalFolders = (s.localFolderCount || 0) > 0;
     const hasLocalTracks = localTracksCount > 0;
     // 「本机」分节（已缓存、本地音频）与「我的歌单」分节（喜欢的音乐、自建歌单）在视觉上清楚分开
@@ -6925,17 +7120,18 @@ class Component extends DCLogic {
       hasGlyph: !!pl.builtin, glyph: pl.builtin ? (pl.glyph || '') : '',
       onClick: () => this.selectPlaylist(pl.id),
     }));
-    const playlistOptions = s.playlists.map((pl, i) => ({
-      id: pl.id, name: playlistLabel(pl), indexLabel: pad2(i + 1), countLabel: playlistCount(pl),
-      onClick: () => this.confirmAdd(pl.id, playlistLabel(pl)),
+    const playlistOptions = playlistsRender.map(pl => ({
+      id: pl.id, name: pl.name, indexLabel: pl.indexLabel, countLabel: pl.countLabel,
+      onClick: () => this.confirmAdd(pl.id, pl.name),
     }));
-    const addTrack = s.addModalId != null
-      ? (s.searchResults.find(t => t.id === s.addModalId) || s.queue.find(t => t.id === s.addModalId))
-      : null;
+    const addTrack = s.addModalId != null ? this.findTrack(s.addModalId) : null;
     const localModalTrack = s.localTrackMenuId != null
       ? s.queue.find(t => t.id === s.localTrackMenuId)
       : null;
     const viewedPlaylist = isPlaylistView ? s.playlists.find(p => p.id === s.viewingPlaylistId) : null;
+    const importName = s.importPlaylistName.trim();
+    const importTarget = s.importModalOpen && this.importTarget(importName);
+    const undoTarget = this.undoableImport();
     const releaseTitles = tr('releaseNoteTitles');
     const releaseDescs = tr('releaseNoteDescs');
     const releaseItemsRender = releaseTitles.map((title, i) => ({
@@ -7050,6 +7246,14 @@ class Component extends DCLogic {
         addModalTrackText: addTrack ? (addTrack.artist ? `${addTrack.title} · ${addTrack.artist}` : addTrack.title) : '',
         hasCreateModal: s.createModalOpen, createName: s.createName,
         hasImportModal: s.importModalOpen, importUrl: s.importUrl, importPlaylistName: s.importPlaylistName,
+        importHasTarget: !!importTarget, importReplace: s.importReplace,
+        mergeClass: s.importReplace ? '' : 'is-on', replaceClass: s.importReplace ? 'is-on' : '',
+        importHintClass: 'sw-hint sw-import-hint' + (s.importReplace && !s.importProgress ? ' is-replace' : ''),
+        importHint: s.importProgress ? tr('importReading', s.importProgress.loaded, s.importProgress.total)
+          : importTarget ? tr(s.importReplace ? 'importReplaceHint' : 'importMergeHint', playlistLabel(importTarget)) : tr('importCreateHint', importName),
+        importBusy: s.importBusy, importDisabled: s.importBusy || !s.importUrl.trim(),
+        importSubmit: tr(s.importBusy ? 'importing' : 'importBtn'),
+        canUndoImport: !!undoTarget, importUndoLabel: undoTarget ? tr('lastImport', playlistLabel(undoTarget)) : '',
         shareModalOpen: s.shareModalOpen, shareTextPreview,
         shareNoLink: !!matchedTrack && !shareHasLink,
         shareCanSystemShare: IS_NATIVE ? nativeHas('Share') : typeof navigator.share === 'function',
@@ -7179,6 +7383,9 @@ class Component extends DCLogic {
         closeImportModal: () => this.closeImportModal(),
         setImportUrl: (e) => this.setImportUrl(e),
         setImportPlaylistName: (e) => this.setImportPlaylistName(e),
+        importMerge: () => this.patch({ importReplace: false }),
+        importReplace: () => this.patch({ importReplace: true }),
+        undoImport: () => this.undoImport(),
         importKeyDown: (e) => this.importKeyDown(e),
         confirmImport: () => this.confirmImport(),
         dismissBatteryHint: () => this.dismissBatteryHint(),

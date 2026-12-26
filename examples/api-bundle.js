@@ -33,13 +33,16 @@ var ListeningAPI = (() => {
     fetchNeteasePlaylist: () => fetchNeteasePlaylist,
     fetchQQDetails: () => fetchQQDetails,
     fetchQQMetadata: () => fetchQQMetadata,
+    fetchQQPlaylist: () => fetchQQPlaylist,
     fetchSoundCloudDetails: () => fetchSoundCloudDetails,
     metadataKey: () => metadataKey,
     normalizeAIConfig: () => normalizeAIConfig,
     officialSongUrl: () => officialSongUrl,
     parseAIResponse: () => parseAIResponse,
+    parseQQPlaylistLink: () => parseQQPlaylistLink,
     recommendationKey: () => recommendationKey,
     resolveNeteaseShortLink: () => resolveNeteaseShortLink,
+    resolveQQPlaylistLink: () => resolveQQPlaylistLink,
     resolveSoundCloudCacheUrl: () => resolveSoundCloudCacheUrl,
     searchAll: () => searchAll,
     searchNetease: () => searchNetease,
@@ -261,18 +264,18 @@ var ListeningAPI = (() => {
     }
     return results;
   }
-  async function resolveNeteaseShortLink(shortUrl) {
+  async function resolveNeteaseShortLink(shortUrl, { signal } = {}) {
     let url = shortUrl;
     try {
       for (let i = 0; i < 3; i++) {
-        const res = await fetch(`${proxyBase()}/proxy?url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(5e3) });
+        const res = await withTimeoutSignal(signal, 5e3, (s) => fetch(`${proxyBase()}/proxy?url=${encodeURIComponent(url)}`, { signal: s }));
         const location = res.headers.get("x-proxy-location");
         if (!location) break;
         url = new URL(location, url).toString();
         if (/music\.163\.com/.test(url)) return url;
       }
     } catch (e) {
-      console.error("netease short link resolve error:", e);
+      if (!signal?.aborted) console.error("netease short link resolve error:", e);
       return "";
     }
     return /music\.163\.com/.test(url) ? url : "";
@@ -336,7 +339,7 @@ var ListeningAPI = (() => {
       return null;
     }
   }
-  async function fetchNeteaseDetails(track) {
+  async function fetchNeteaseDetails(track, { onAudioReady } = {}) {
     const step = Number(track._neteaseProviderStep) || 0;
     if (track.songid) {
       if (!track.audioUrl) {
@@ -371,6 +374,7 @@ var ListeningAPI = (() => {
         track.qualityLabel = "320K";
       }
     }
+    if (track.audioUrl) onAudioReady?.(track);
     const jobs = [];
     if (!track.lrc && (track.lrcUrl || track.songid)) {
       jobs.push((async () => {
@@ -686,12 +690,9 @@ var ListeningAPI = (() => {
       let playUrl = meta?.audioUrl || null;
       let qualityText = meta?.qualityText || "";
       let kbps = meta?.kbps || "";
+      const lyric = !track.lrc && !signal?.aborted ? fetchVkeysLyric(mid, signal) : null;
       if (!playUrl) {
-        const [vkeysPlay, vkeysLrc] = await Promise.all([
-          fetchVkeysPlayUrl(mid, signal),
-          !track.lrc ? fetchVkeysLyric(mid, signal) : Promise.resolve(null)
-        ]);
-        if (vkeysLrc && !track.lrc) track.lrc = vkeysLrc;
+        const vkeysPlay = await fetchVkeysPlayUrl(mid, signal);
         if (vkeysPlay?.audioUrl) {
           playUrl = vkeysPlay.audioUrl;
           qualityText = vkeysPlay.qualityText || qualityText;
@@ -708,10 +709,6 @@ var ListeningAPI = (() => {
           kbps = fallback.kbps || kbps;
         }
       }
-      if (!track.lrc && !signal?.aborted) {
-        const lrc = await fetchVkeysLyric(mid, signal);
-        if (lrc) track.lrc = lrc;
-      }
       if (playUrl) {
         track.audioUrl = playUrl;
         const q = classifyQQQuality(playUrl, qualityText, kbps);
@@ -721,6 +718,11 @@ var ListeningAPI = (() => {
         }
         if (q.text) track.qqQualityText = q.text;
         track.detailsLoaded = true;
+        options?.onAudioReady?.(track);
+      }
+      if (lyric) {
+        const lrc = await lyric;
+        if (!track.lrc && lrc && !signal?.aborted) track.lrc = lrc;
       }
     } catch (e) {
       console.error("qq detail error:", e);
@@ -929,6 +931,155 @@ var ListeningAPI = (() => {
     } catch (e) {
       console.warn("soundcloud cache url resolve:", e);
       return null;
+    }
+  }
+
+  // src/api/qq-playlist.js
+  var QQ_HOST = /^(?:(?:i|c\d*|m)\.)?y\.qq\.com$/i;
+  var PAGE_SIZE = 100;
+  function isPlaylistId(id) {
+    return /^[1-9]\d{0,15}$/.test(id) && Number.isSafeInteger(Number(id));
+  }
+  function readLink(url) {
+    if (!/^https?:$/.test(url.protocol) || !QQ_HOST.test(url.hostname) || url.port || url.username || url.password) return null;
+    const path = url.pathname;
+    const direct = path.match(/\/(?:playlist|playsquare|taoge)\/(\d+)(?:\.html?)?\/?$/i);
+    if (direct && isPlaylistId(direct[1])) return { id: direct[1] };
+    if (/\/(?:playlist|taoge|diss)(?:\/(?:index|detail))?(?:\.html?)?\/?$/i.test(path)) {
+      for (const key of ["id", "disstid", "dissid", "playlistId"]) {
+        const id = url.searchParams.get(key);
+        if (isPlaylistId(id)) return { id };
+      }
+    }
+    if (path === "/base/fcgi-bin/u" && url.searchParams.get("__")) {
+      url.protocol = "https:";
+      url.hash = "";
+      return { shortUrl: url.href };
+    }
+    return null;
+  }
+  function parseQQPlaylistLink(text2) {
+    const links = String(text2).replace(/&amp;/gi, "&").match(/(?:https?:\/\/|(?:^|\s)(?=[\w.]*y\.qq\.com\/))[^\s<>"'，。；！？【】（）]+/gi) || [];
+    for (const link of links) {
+      const value = link.trim().replace(/[),.;!?\]]+$/, "");
+      try {
+        const parsed = readLink(new URL(/^https?:/i.test(value) ? value : "https://" + value));
+        if (parsed) return parsed;
+      } catch {
+      }
+    }
+    return null;
+  }
+  function viaProxy(target, signal) {
+    return fetch(proxyBase() + "/proxy?url=" + encodeURIComponent(target), { signal });
+  }
+  async function resolveQQPlaylistLink(text2, { signal, timeout = 8e3 } = {}) {
+    let link = parseQQPlaylistLink(text2);
+    if (!link) return null;
+    for (let i = 0; i < 3 && link?.shortUrl; i++) {
+      const target = link.shortUrl;
+      const location = await withTimeoutSignal(signal, timeout, async (s) => {
+        const response = await viaProxy(target, s);
+        return response.headers.get("X-Proxy-Location");
+      });
+      if (!location) return null;
+      try {
+        link = readLink(new URL(location, target));
+      } catch {
+        return null;
+      }
+    }
+    return link?.id || null;
+  }
+  function label(value) {
+    if (typeof value !== "string") return "";
+    return value.trim().replace(/&(amp|quot|apos|lt|gt|#39);/g, (_, entity) => ({ amp: "&", quot: '"', apos: "'", lt: "<", gt: ">", "#39": "'" })[entity]);
+  }
+  function mapSong(song) {
+    const mid = String(song?.songmid || song?.mid || "").trim();
+    const title = label(song?.songname || song?.name || song?.title);
+    if (!/^[\w-]+$/.test(mid) || !title) throw new Error("QQ_PLAYLIST_INCOMPLETE");
+    const albumMid = song.albummid || song.album?.mid;
+    const singers = Array.isArray(song.singer) ? song.singer : [song.singer];
+    return {
+      uid: "qq-" + mid,
+      source: "qq",
+      songid: mid,
+      songMid: mid,
+      qqId: mid,
+      title,
+      artist: singers.map((s) => label(typeof s === "string" ? s : s?.name)).filter(Boolean).join("/"),
+      album: label(song.albumname || song.album?.name || song.album?.title),
+      cover: albumMid && /^\w+$/.test(albumMid) ? "https://y.gtimg.cn/music/photo_new/T002R300x300M000" + albumMid + ".jpg" : null,
+      duration: Math.max(0, Number(song.interval) || 0),
+      audioUrl: null,
+      lrc: null,
+      detailsLoaded: false
+    };
+  }
+  function pageURL(id, offset, useMusicU) {
+    if (useMusicU) {
+      const data = {
+        comm: { ct: 24, cv: 0, format: "json", uin: 0 },
+        req_0: {
+          module: "music.srfDissInfo.aiDissInfo",
+          method: "uniform_get_Dissinfo",
+          param: { disstid: Number(id), enc_host_uin: "", tag: 1, userinfo: 1, song_begin: offset, song_num: PAGE_SIZE, onlysonglist: 0, orderlist: 1, from: 1 }
+        }
+      };
+      return "https://u.y.qq.com/cgi-bin/musicu.fcg?format=json&data=" + encodeURIComponent(JSON.stringify(data));
+    }
+    const params = new URLSearchParams({
+      type: 1,
+      json: 1,
+      utf8: 1,
+      onlysong: 0,
+      disstid: id,
+      format: "json",
+      inCharset: "utf8",
+      outCharset: "utf-8",
+      platform: "yqq.json",
+      needNewCode: 0,
+      song_begin: offset,
+      song_num: PAGE_SIZE
+    });
+    return "https://c.y.qq.com/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg?" + params;
+  }
+  async function readPlaylist(id, useMusicU, { signal, timeout, onProgress }) {
+    const tracks = [];
+    const pages = /* @__PURE__ */ new Set();
+    let total;
+    do {
+      const offset = tracks.length;
+      const json = await withTimeoutSignal(signal, timeout, async (s) => {
+        const response = await viaProxy(pageURL(id, offset, useMusicU), s);
+        if (!response.ok) throw new Error("QQ_PLAYLIST_UNAVAILABLE");
+        return response.json();
+      });
+      const data = useMusicU ? json?.req_0?.data : json?.cdlist?.[0];
+      const returnedId = useMusicU ? data?.dirinfo?.id : data?.disstid;
+      if (json?.code !== 0 || useMusicU && json.req_0?.code !== 0 || !Array.isArray(data?.songlist) || data.code != null && data.code !== 0 || returnedId != null && String(returnedId) !== id) throw new Error("QQ_PLAYLIST_UNAVAILABLE");
+      const count = Number(data.total_song_num ?? data.songnum ?? data.dirinfo?.songnum ?? (data.hasmore ? NaN : data.songlist.length));
+      if (total === void 0) total = count;
+      if (count !== total || !Number.isSafeInteger(total) || total < 0 || data.song_begin != null && Number(data.song_begin) !== offset || offset + data.songlist.length > total || !data.songlist.length && offset < total) throw new Error("QQ_PLAYLIST_INCOMPLETE");
+      const page = data.songlist.map(mapSong);
+      const signature = page.map((t) => t.songid).join(",");
+      if (pages.has(signature)) throw new Error("QQ_PLAYLIST_INCOMPLETE");
+      pages.add(signature);
+      tracks.push(...page);
+      onProgress?.({ loaded: tracks.length, total });
+    } while (tracks.length < total);
+    return tracks;
+  }
+  async function fetchQQPlaylist(playlistId, { signal, timeout = 8e3, onProgress } = {}) {
+    const id = String(playlistId || "").trim();
+    if (!isPlaylistId(id)) return [];
+    const options = { signal, timeout, onProgress };
+    try {
+      return await readPlaylist(id, false, options);
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return readPlaylist(id, true, options);
     }
   }
 
@@ -1527,15 +1678,16 @@ var ListeningAPI = (() => {
     }
     return out;
   }
-  async function ensureTrackDetails(track) {
+  async function ensureTrackDetails(track, options = {}) {
     if (track.detailsLoaded && track.audioUrl && (track.lrc || !track.lrcUrl)) {
+      options.onAudioReady?.(track);
       return track;
     }
     switch (track.source) {
       case "netease":
-        return fetchNeteaseDetails(track);
+        return fetchNeteaseDetails(track, options);
       case "qq":
-        return fetchQQDetails(track);
+        return fetchQQDetails(track, options);
       case "soundcloud":
         return fetchSoundCloudDetails(track);
       default:

@@ -101,6 +101,7 @@ const SEED = `
   logic.patch({
     page: 'search', searchMode: false, viewingPlaylistId: null, openMenu: null, mobileNowPlayingExpanded: false, rightPanel: 'browse', mediaView: 'cover',
     addModalId: null, importModalOpen: false, createModalOpen: false, shareModalOpen: false, toast: '', updateInfo: null, showBatteryHint: false,
+    releaseModalOpen: false, localTrackMenuId: null, importUndo: null, importReplace: false,
     queue: [...arg.results, ...arg.more], searchResults: arg.results, hasSearched: false, appliedQuery: '', searchQuery: '',
     searchFocused: false, suggestions: [], suggestActiveIdx: -1, suggestDismissed: false, localSearch: false,
     playOrder: arg.commute, currentId: 101, currentTime: 66, playing: false, online: true,

@@ -215,18 +215,18 @@ export async function searchNetease(kw, page = 1, num = 10, { signal, timeout = 
  * 短链没有 CORS 头，必须走 /proxy 代理请求，从响应头 X-Proxy-Location 里读跳转目标；
  * 跳转链路可能不止一跳，最多跟进 3 次，直到拿到 music.163.com 长链接或没有更多跳转
  */
-export async function resolveNeteaseShortLink(shortUrl) {
+export async function resolveNeteaseShortLink(shortUrl, { signal } = {}) {
   let url = shortUrl;
   try {
     for (let i = 0; i < 3; i++) {
-      const res = await fetch(`${proxyBase()}/proxy?url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(5000) });
+      const res = await withTimeoutSignal(signal, 5000, s => fetch(`${proxyBase()}/proxy?url=${encodeURIComponent(url)}`, { signal: s }));
       const location = res.headers.get('x-proxy-location');
       if (!location) break;
       url = new URL(location, url).toString();
       if (/music\.163\.com/.test(url)) return url;
     }
   } catch (e) {
-    console.error('netease short link resolve error:', e);
+    if (!signal?.aborted) console.error('netease short link resolve error:', e);
     return '';
   }
   return /music\.163\.com/.test(url) ? url : '';
@@ -315,7 +315,7 @@ async function fetchYutangNeteaseDetail(songid) {
  * @param {object} track - 搜索结果里的 track 对象
  * @returns {Promise<object>} 更新后的 track（原地修改）
  */
-export async function fetchNeteaseDetails(track) {
+export async function fetchNeteaseDetails(track, { onAudioReady } = {}) {
   const step = Number(track._neteaseProviderStep) || 0;
   if (track.songid) {
     if (!track.audioUrl) {
@@ -352,6 +352,9 @@ export async function fetchNeteaseDetails(track) {
       track.qualityLabel = '320K';
     }
   }
+
+  // 歌词有多路超时兜底，不能让它占用音频的加载时限。
+  if (track.audioUrl) onAudioReady?.(track);
 
   // 获取歌词 + 专辑名（并行，互不影响；专辑名查询失败静默放弃）
   const jobs = [];

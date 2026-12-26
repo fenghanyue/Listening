@@ -202,10 +202,17 @@ const offlineCheck = await L(`
   logic.patch({ online: false });
   const t = logic.state.queue.find(x => x.id === arg);
   const hits = logic.searchLocalLibrary('声学');
-  return { playable: logic.isPlayable(t), hits: hits.map(x => x.title) };
+  logic.patch({ page: 'search', hasSearched: true, searchResults: hits });
+  const row = logic.renderVals().v.tracksRender[0];
+  row.onAdd({ stopPropagation() {} });
+  const localMenu = !row.showLikeBtn && row.primaryActionIcon === 'more_vert' && logic.state.localTrackMenuId === t.id;
+  logic.closeLocalTrackModal();
+  logic.selectPlaylist('__local');
+  return { playable: logic.isPlayable(t), hits: hits.map(x => x.title), localMenu };
 `, listInfo[1].id);
 check('local tracks stay playable and searchable offline',
   offlineCheck.playable && offlineCheck.hits.includes('第一讲 声学基础'), offlineCheck);
+check('offline search opens local actions for a local file', offlineCheck.localMenu);
 
 // 6. 桌面文件句柄权限态：权限回到 prompt 时显示重新授权横幅，点击重新授权后清除横幅
 const permFlow = await L(`return (async () => {
@@ -266,7 +273,7 @@ const telemetryCheck = await L2(`
     logic.observeListening(logic._audio);
     logic.flushListening({ play: true });
     logic.finishListening({ skip: true });
-    return { recCalls, session: logic._listenSession };
+    return { recCalls, session: logic._listenSession ?? null };
   } finally {
     if (eng && origRec) eng.recordListening = origRec;
   }
@@ -277,6 +284,8 @@ check('local audio playback never records into recommendation listening history'
 // 8b. Codex 三轮回归：距结尾 <=10s 暂停清零书签后，togglePlay 不回落到旧的 s.currentTime，直接从头播
 await L2(`
   logic.saveCurrentLocalProgress(25);
+  // 固定在首次 timeupdate 前卸载的条件，避免用例结果依赖事件到达顺序。
+  logic.patch({ loadingTrackId: logic.state.currentId });
   logic.unloadAudio();
   logic.patch({ currentTime: 25, playing: false });
   logic.togglePlay();
@@ -351,13 +360,15 @@ const inflightClear = await L2(`return (async () => {
     resolveFile({ status: 'ok', file: new File([new Uint8Array(arg)], 'late.wav', { type: 'audio/wav' }) });
     await new Promise(r => setTimeout(r, 120));
     const a = logic._audio;
-    return { paused: a.paused, hasSrc: !!a.getAttribute('src'), currentId: logic.state.currentId };
+    return { paused: a.paused, hasSrc: !!a.getAttribute('src'), currentId: logic.state.currentId, order: logic.state.playOrder, playing: logic.state.playing };
   } finally {
     LA.store.getTrackFile = origGet;
   }
 })();`, wavA);
-check('clearing local library invalidates in-flight getTrackFile so removed audio never starts playing',
-  inflightClear.paused && !inflightClear.hasSrc && inflightClear.currentId === null, inflightClear);
+// 前面加入的 901、902 是在线曲目，清空本地音频后仍保留，停在队首。
+check('clearing local library cancels pending audio and preserves the paused online queue',
+  inflightClear.paused && !inflightClear.hasSrc && !inflightClear.playing
+  && inflightClear.currentId === 901 && inflightClear.order.join(',') === '901,902', inflightClear);
 
 const afterClear = await page.evaluate(async () => {
   const db = await new Promise((resolve, reject) => {

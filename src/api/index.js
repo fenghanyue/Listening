@@ -104,18 +104,20 @@ function interleave(grouped, order) {
 /**
  * 给指定的 track 加载详情（播放链接 + 歌词）
  * @param {object} track
+ * @param {object} [options] onAudioReady 在播放地址可用时通知播放器，歌词和专辑可稍后返回。
  * @returns {Promise<object>} 更新后的 track
  */
-export async function ensureTrackDetails(track) {
+export async function ensureTrackDetails(track, options = {}) {
   if (track.detailsLoaded && track.audioUrl && (track.lrc || !track.lrcUrl)) {
+    options.onAudioReady?.(track);
     return track;
   }
 
   switch (track.source) {
     case 'netease':
-      return fetchNeteaseDetails(track);
+      return fetchNeteaseDetails(track, options);
     case 'qq':
-      return fetchQQDetails(track);
+      return fetchQQDetails(track, options);
     case 'soundcloud':
       return fetchSoundCloudDetails(track);
     default:
@@ -128,6 +130,7 @@ export async function ensureTrackDetails(track) {
  */
 export { searchNetease, fetchNeteaseDetails, fetchNeteasePlaylist, resolveNeteaseShortLink } from './netease.js';
 export { searchQQ, fetchQQDetails, fetchQQMetadata } from './qq.js';
+export { parseQQPlaylistLink, resolveQQPlaylistLink, fetchQQPlaylist } from './qq-playlist.js';
 export { TrackMetadataLoader, metadataKey } from './metadata.mjs';
 export { searchSoundCloud, fetchSoundCloudDetails, resolveSoundCloudCacheUrl } from './soundcloud.js';
 export { officialSongUrl, shareText } from './share.js';

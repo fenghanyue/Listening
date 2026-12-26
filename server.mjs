@@ -107,7 +107,10 @@ const server = http.createServer(async (req, res) => {
     }
     try {
       const target = new URL(targetUrl);
-      const result = await proxyRequest(target);
+      // 两个公开歌单接口会校验来源。浏览器和安卓只传歌单 ID，不转发用户凭据。
+      const qqPlaylist = (target.origin === 'https://c.y.qq.com' && target.pathname === '/qzone/fcg-bin/fcg_ucc_getcdinfo_byids_cp.fcg')
+        || (target.origin === 'https://u.y.qq.com' && target.pathname === '/cgi-bin/musicu.fcg');
+      const result = await proxyRequest(target, qqPlaylist ? { Referer: 'https://y.qq.com/' } : {});
       const headers = { 'Content-Type': result.contentType || 'application/json' };
       if (result.location) headers['X-Proxy-Location'] = result.location;
       res.writeHead(result.status, headers);
