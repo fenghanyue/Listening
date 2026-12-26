@@ -45,7 +45,7 @@ npm start
 | 功能 | 使用方式 |
 | --- | --- |
 | **聚合搜索** | 并行搜索网易云音乐和 QQ 音乐，按音源交错展示结果，支持单独筛选音源。 |
-| **歌词与播放** | 支持进度拖动、音量调节、列表循环、随机和单曲循环。宽屏可同时显示浏览区、播放器和歌词。 |
+| **歌词与播放** | 播放地址就绪即可开播，歌词在后台加载。支持进度拖动、音量调节、列表循环、随机和单曲循环。随机模式一轮内不重复，按上一首可回到实际听过的歌。宽屏可同时显示浏览区、播放器和歌词。 |
 | **歌单与队列** | 建立歌单、收藏曲目、重排播放队列。队列里的 × 只移出当前队列。分享单曲可复制歌曲信息和可用的官方歌曲页链接。 |
 | **离线缓存** | 「已缓存」列出可离线播放的歌曲。歌单里的「缓存全部」可提前下载，设置里的「只播已缓存」可限制播放范围。 |
 | **首页推荐** | 「猜你喜欢」结合收藏、歌单和有效收听生成推荐。可选择配置 OpenAI 兼容的 HTTPS 服务，生成并缓存一批候选歌曲。 |
@@ -54,7 +54,9 @@ npm start
 
 ### 歌单备份与离线播放
 
-- **导入歌单**支持网易云分享链接、整段分享文本和本项目的导出字符串。填入新名称会新建歌单，填入同名会替换旧歌单，留空或填写「喜欢的音乐」会整体替换收藏。QQ 音乐歌单链接暂未支持。
+- 进入**「歌单 → 导入」**，粘贴 QQ 音乐或网易云音乐的公开歌单链接、整段分享文字，或本项目的 `LSNPL1:`、`LSNPL2:` 导出字符串。QQ 音乐支持网页链接和官方分享短链，大歌单分批读取并显示进度，取消或读取不完整时保留原歌单。
+- 填写新名称会新建歌单，填写已有名称会选中该歌单，**留空会选中「喜欢的音乐」**。默认「合并去重」，保留原顺序并按分享歌单的顺序追加新歌。同一音源的同一首歌只收录一次，跨音源的版本分别保留。
+- **选择「覆盖」并确认后**才会替换原有歌曲。在歌单列表可撤销最近一次导入。刷新页面、关闭应用或手动编辑该目标歌单后，撤销失效。存储空间不足时会提示保存失败，可腾出空间后重试。
 - **网页与 APK 分别存储数据**。迁移歌单可使用「导出歌单」和「导入」，音频缓存需在新客户端重新下载。
 - **网页打开后**可以播放已缓存曲目。需要断网启动播放器时，可使用 APK。缓存大小可在设置中调整，默认网页 300 MB、APK 2 GB。
 
@@ -117,15 +119,22 @@ if (tracks.length) {
 ~~~
 
 <details>
-<summary>单源搜索、网易云歌单与曲目字段</summary>
+<summary>单源搜索、网易云与 QQ 音乐歌单、曲目字段</summary>
 
 ~~~js
-import { searchNetease, searchQQ, fetchNeteasePlaylist } from './src/api/index.js';
+import { searchNetease, searchQQ, fetchNeteasePlaylist, resolveQQPlaylistLink, fetchQQPlaylist } from './src/api/index.js';
 
 const neteaseTracks = await searchNetease('关键词', 1, 10);
 const qqTracks = await searchQQ('关键词', 10);
 const playlistTracks = await fetchNeteasePlaylist('36420739');
+
+// 浏览器页面默认使用同源 /proxy。Node.js 中指定已启动的服务地址。
+if (typeof window === 'undefined') globalThis.LISTENING_PROXY_BASE = 'http://localhost:4444';
+const id = await resolveQQPlaylistLink('https://y.qq.com/n/ryqq/playlist/7707261125');
+const qqPlaylist = id ? await fetchQQPlaylist(id) : [];
 ~~~
+
+QQ 歌单请求通过 `server.mjs` 的 `/proxy` 读取公开曲目资料。自建部署请同步更新服务端和前端，安卓客户端也需要连接已更新的代理服务。两个歌单函数都接受 `{ signal }` 取消请求，`fetchQQPlaylist` 还接受 `onProgress({ loaded, total })`。歌单导入只保存曲目资料，不会下载音频。
 
 | 字段 | 用途 |
 | --- | --- |
@@ -154,7 +163,8 @@ const playlistTracks = await fetchNeteasePlaylist('36420739');
 | 音源 | 上游 | 用途 |
 | --- | --- | --- |
 | 网易云音乐 | `api.qijieya.cn` | 搜索、详情、歌单。 |
-| QQ 音乐 | `tang.api.s01s.cn` | 搜索、展示资料、播放详情。 |
+| QQ 音乐 | `api.vkeys.cn`、`api.xunhuisi.store` | 搜索、展示资料、播放详情。 |
+| QQ 音乐歌单 | `c.y.qq.com`、`u.y.qq.com` | 公开歌单曲目、歌手、专辑与封面地址。 |
 | SoundCloud | `api-v2.soundcloud.com` | 兼容已有歌单、收藏和队列中的旧曲目，在线播放取决于上游可用性。 |
 
 旧 SoundCloud 曲目可导入、导出，有缓存时可离线播放。需要排查上游接口时，可在浏览器控制台显式调用 `ListeningAPI.searchAll({ keyword: 'lofi', sources: ['soundcloud'] })`。

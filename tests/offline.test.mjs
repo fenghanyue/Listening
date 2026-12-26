@@ -68,8 +68,8 @@ check('cached row renders its cover from a local blob: URL', /url\('blob:/.test(
 // 搜索列表里的已缓存标记 + 歌单列表里的「已缓存」入口
 const badgeRows = await page.$$eval('.dc-result-row', rows => rows.map(r => r.textContent.includes('download_done')));
 check('search row of cached track shows the cached badge', badgeRows[0] === true && badgeRows.slice(1).every(x => !x), badgeRows.slice(0, 4));
-const sidebarFirst = await L(`return logic.renderVals().v.playlistsRender[0];`);
-check('sidebar first entry is 已缓存 with count 1', sidebarFirst.name === '已缓存' && sidebarFirst.countLabel === 1, { name: sidebarFirst.name, count: sidebarFirst.countLabel });
+const deviceFirst = await L(`return logic.renderVals().v.deviceEntriesRender[0];`);
+check('first device entry is 已缓存 with count 1', deviceFirst.name === '已缓存' && deviceFirst.countLabel === 1, { name: deviceFirst.name, count: deviceFirst.countLabel });
 
 // 把前 3 首都点喜欢：「喜欢的音乐」里 1 首已缓存 + 2 首没缓存
 const ids = await L(`return logic.state.searchResults.slice(0, 3).map(t => t.id);`);

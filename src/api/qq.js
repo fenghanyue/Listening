@@ -337,14 +337,11 @@ export async function fetchQQDetails(track, options) {
     let playUrl = meta?.audioUrl || null;
     let qualityText = meta?.qualityText || '';
     let kbps = meta?.kbps || '';
+    const lyric = !track.lrc && !signal?.aborted ? fetchVkeysLyric(mid, signal) : null;
 
     // vkeys 元数据在 VIP 曲目上仅给试听链接，正式播放走 /music/tencent/song/link 拿完整高品/无损直链
     if (!playUrl) {
-      const [vkeysPlay, vkeysLrc] = await Promise.all([
-        fetchVkeysPlayUrl(mid, signal),
-        !track.lrc ? fetchVkeysLyric(mid, signal) : Promise.resolve(null),
-      ]);
-      if (vkeysLrc && !track.lrc) track.lrc = vkeysLrc;
+      const vkeysPlay = await fetchVkeysPlayUrl(mid, signal);
       if (vkeysPlay?.audioUrl) {
         playUrl = vkeysPlay.audioUrl;
         qualityText = vkeysPlay.qualityText || qualityText;
@@ -364,11 +361,6 @@ export async function fetchQQDetails(track, options) {
       }
     }
 
-    if (!track.lrc && !signal?.aborted) {
-      const lrc = await fetchVkeysLyric(mid, signal);
-      if (lrc) track.lrc = lrc;
-    }
-
     if (playUrl) {
       track.audioUrl = playUrl;
       const q = classifyQQQuality(playUrl, qualityText, kbps);
@@ -378,6 +370,11 @@ export async function fetchQQDetails(track, options) {
       }
       if (q.text) track.qqQualityText = q.text;
       track.detailsLoaded = true;
+      options?.onAudioReady?.(track);
+    }
+    if (lyric) {
+      const lrc = await lyric;
+      if (!track.lrc && lrc && !signal?.aborted) track.lrc = lrc;
     }
   } catch (e) {
     console.error('qq detail error:', e);
